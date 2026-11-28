@@ -571,3 +571,50 @@ func TestIntegrationNoteVerrouilleeParUnAutreClient(t *testing.T) {
 		t.Errorf("contenu après refus = %q (%v), attendu « avant »", contenu, err)
 	}
 }
+
+// La recherche n'a pas d'ETag : le cache prend alors la taille et la date
+// qu'elle donne comme référence, et les compare à celles d'un PROPFIND juste
+// avant une suppression ou un déplacement (voir store.SeenVersion). Les deux
+// sources doivent donc donner la même date, à la seconde.
+func TestIntegrationRechercheDateCommeStat(t *testing.T) {
+	space, ctx, sandbox := integrationSpace(t)
+	note := sandbox + "/date.md"
+	if _, err := space.WriteNew(ctx, note, []byte("contenu daté")); err != nil {
+		t.Fatalf("WriteNew: %v", err)
+	}
+	stat, err := space.Stat(ctx, note)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+
+	q := SearchQuery{Extensions: []string{".md"}}
+	var trouvee *Resource
+	for essai := 0; essai < 10 && trouvee == nil; essai++ {
+		res, err := space.SearchAll(ctx, q)
+		if err != nil {
+			t.Fatalf("SearchAll: %v", err)
+		}
+		if res.Truncated && res.Total > 0 {
+			q.Limit = res.Total + 100
+			continue
+		}
+		for i := range res.Resources {
+			if res.Resources[i].Path == note {
+				trouvee = &res.Resources[i]
+			}
+		}
+		if trouvee == nil {
+			time.Sleep(2 * time.Second)
+		}
+	}
+	if trouvee == nil {
+		t.Fatal("note absente de la recherche après vingt secondes")
+	}
+	if trouvee.Size != stat.Size {
+		t.Errorf("taille : recherche %d, PROPFIND %d", trouvee.Size, stat.Size)
+	}
+	if !trouvee.ModTime.Truncate(time.Second).Equal(stat.ModTime.Truncate(time.Second)) {
+		t.Errorf("date : recherche %v, PROPFIND %v", trouvee.ModTime, stat.ModTime)
+	}
+	t.Logf("recherche %v / %d o, PROPFIND %v / %d o", trouvee.ModTime, trouvee.Size, stat.ModTime, stat.Size)
+}
