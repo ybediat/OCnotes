@@ -17,8 +17,12 @@ import (
 // mémoire n'a aucune raison de la fournir. ListAll teste donc la capacité
 // plutôt que de l'exiger.
 type Searcher interface {
-	SearchAll(ctx context.Context, limit int) ([]opencloud.Resource, error)
+	SearchAll(ctx context.Context, q opencloud.SearchQuery) (opencloud.SearchResult, error)
 }
+
+// errRechercheTronquee signale une réponse du service de recherche coupée par
+// sa limite. Ce n'est pas un inventaire : ListAll se rabat sur le parcours.
+var errRechercheTronquee = errors.New("notes: réponse de la recherche tronquée par sa limite")
 
 // Index est l'inventaire complet du dossier de notes : toutes les notes, où
 // qu'elles soient, et tous les dossiers.
@@ -77,17 +81,27 @@ func (l *Library) ListAll(ctx context.Context) (Index, error) {
 //
 // Le serveur renvoie tout l'espace quel que soit le chemin interrogé : la
 // restriction au dossier de notes se fait donc ici, et nulle part ailleurs.
+//
+// La requête ne demande que les dossiers et les formats que l'application
+// sait ouvrir (voir requeteInventaire). Sans cela, un espace rempli de photos
+// épuisait la limite avant les notes, et l'inventaire, dit complet, en
+// manquait : les épingles de ces notes étaient retirées. Une réponse que le
+// serveur dit tronquée est refusée, et ListAll passe au parcours, plus lent
+// mais complet.
 func (l *Library) listAllViaSearch(ctx context.Context, s Searcher) (Index, error) {
-	resources, err := s.SearchAll(ctx, 0)
+	resultat, err := s.SearchAll(ctx, requeteInventaire())
 	if err != nil {
 		return Index{}, err
+	}
+	if resultat.Truncated {
+		return Index{}, errRechercheTronquee
 	}
 
 	index := Index{FromSearch: true}
 	if root, statErr := l.backend.Stat(ctx, l.resolve("")); statErr == nil {
 		index.RootPermissions = root.Permissions
 	}
-	for _, r := range resources {
+	for _, r := range resultat.Resources {
 		relative, ok := l.within(r.Path)
 		if !ok {
 			continue
@@ -97,6 +111,19 @@ func (l *Library) listAllViaSearch(ctx context.Context, s Searcher) (Index, erro
 
 	index.sort()
 	return index, nil
+}
+
+// requeteInventaire demande les dossiers et les notes de tout format lisible
+// (voir IsNote), dans tout l'espace : le serveur ne sait pas restreindre à un
+// dossier avant sa limite (voir opencloud.SearchQuery).
+func requeteInventaire() opencloud.SearchQuery {
+	extensions := make([]string, 0, len(markdownExtensions)+len(plainExtensions)+
+		len(readOnlyTextExtensions)+len(documentExtensions))
+	extensions = append(extensions, markdownExtensions...)
+	extensions = append(extensions, plainExtensions...)
+	extensions = append(extensions, readOnlyTextExtensions...)
+	extensions = append(extensions, documentExtensions...)
+	return opencloud.SearchQuery{Extensions: extensions, Folders: true}
 }
 
 // listAllViaWalk parcourt l'arborescence dossier par dossier.

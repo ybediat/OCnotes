@@ -13,17 +13,28 @@ import (
 // recherche, en imitant les trois comportements constatés sur le vrai serveur :
 // la racine de l'espace figure dans les résultats, le chemin interrogé est
 // ignoré, et le service peut refuser de répondre.
+//
+// Il garde la dernière requête reçue, et peut répondre « tronqué » comme le
+// vrai serveur quand sa limite coupe la réponse.
 type chercheur struct {
 	*fakeBackend
-	echec  error
-	appels int
+	echec    error
+	appels   int
+	tronque  bool
+	derniere opencloud.SearchQuery
 }
 
-func (c *chercheur) SearchAll(ctx context.Context, limit int) ([]opencloud.Resource, error) {
+func (c *chercheur) SearchAll(ctx context.Context, q opencloud.SearchQuery) (opencloud.SearchResult, error) {
 	c.appels++
+	c.derniere = q
 	if c.echec != nil {
-		return nil, c.echec
+		return opencloud.SearchResult{}, c.echec
 	}
+	out, err := c.toutes()
+	return opencloud.SearchResult{Resources: out, Total: -1, Truncated: c.tronque}, err
+}
+
+func (c *chercheur) toutes() ([]opencloud.Resource, error) {
 
 	out := []opencloud.Resource{{Path: "", IsDir: true}}
 	for p := range c.fakeBackend.dirs {
@@ -201,6 +212,66 @@ func TestListAllReplieSurLeParcoursSiLaRechercheRefuse(t *testing.T) {
 	}
 	if index.FromSearch {
 		t.Error("FromSearch vrai alors que la recherche a échoué")
+	}
+	attendu := []string{"a.md", "b.txt", "Projets/Archives/d.md", "Projets/c.md"}
+	if got := chemins(index.Notes); !egales(got, attendu) {
+		t.Errorf("notes = %v, attendu %v", got, attendu)
+	}
+}
+
+// La requête ne demande que les dossiers et les formats lisibles : sans cela,
+// des photos épuisaient la limite du serveur avant les notes.
+func TestListAllParRechercheNeDemandeQueLesFormatsLisibles(t *testing.T) {
+	backend := newFakeBackend()
+	backend.seed(semis()...)
+	c := &chercheur{fakeBackend: backend}
+
+	lib, err := NewLibrary(c, racine)
+	if err != nil {
+		t.Fatalf("NewLibrary: %v", err)
+	}
+	if _, err := lib.ListAll(context.Background()); err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+
+	q := c.derniere
+	if !q.Folders {
+		t.Error("les dossiers ne sont pas demandés : l'arborescence perdrait ses dossiers vides")
+	}
+	// Chaque format que la liste affiche doit être demandé, et aucun autre.
+	demandes := map[string]bool{}
+	for _, ext := range q.Extensions {
+		demandes[ext] = true
+		if !IsNote("x" + ext) {
+			t.Errorf("format %s demandé alors que la liste ne l'affiche pas", ext)
+		}
+	}
+	for _, nom := range []string{"a.md", "b.MARKDOWN", "c.txt", "d.yaml", "e.docx", "f.odt"} {
+		ext := strings.ToLower(nom[strings.LastIndex(nom, "."):])
+		if !demandes[ext] {
+			t.Errorf("format %s non demandé : ses notes manqueraient à l'inventaire", ext)
+		}
+	}
+}
+
+// Une réponse coupée par la limite n'est pas un inventaire : le parcours
+// prend le relais, et l'inventaire reste complet.
+func TestListAllRechercheTronqueeReplieSurLeParcours(t *testing.T) {
+	backend := newFakeBackend()
+	backend.seed(semis()...)
+	c := &chercheur{fakeBackend: backend, tronque: true}
+
+	lib, err := NewLibrary(c, racine)
+	if err != nil {
+		t.Fatalf("NewLibrary: %v", err)
+	}
+
+	index, err := lib.ListAll(context.Background())
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if index.FromSearch {
+		t.Error("FromSearch vrai alors que la recherche était tronquée")
 	}
 	attendu := []string{"a.md", "b.txt", "Projets/Archives/d.md", "Projets/c.md"}
 	if got := chemins(index.Notes); !egales(got, attendu) {

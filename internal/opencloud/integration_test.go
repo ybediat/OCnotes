@@ -432,3 +432,88 @@ func TestIntegrationErreurs(t *testing.T) {
 		t.Errorf("token invalide : erreur = %v, attendu ErrUnauthorized", err)
 	}
 }
+
+// Le filtre par format s'applique avant la limite, et le total annoncé dit
+// quand la limite a coupé : les deux faits sur lesquels repose l'inventaire
+// par recherche (voir SearchQuery, mesurés le 28/11/2026).
+func TestIntegrationRechercheFiltreEtTotal(t *testing.T) {
+	space, ctx, sandbox := integrationSpace(t)
+
+	for _, nom := range []string{"photo1.png", "photo2.png", "photo3.png", "note.md", "MAJ.MD", "leurre.md.png"} {
+		if _, err := space.WriteNew(ctx, sandbox+"/"+nom, []byte("x")); err != nil {
+			t.Fatalf("écriture de %s: %v", nom, err)
+		}
+	}
+	if err := space.Mkdir(ctx, sandbox+"/vide"); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+
+	q := SearchQuery{Extensions: []string{".md"}, Folders: true}
+	attendus := map[string]bool{sandbox + "/note.md": true, sandbox + "/MAJ.MD": true, sandbox + "/vide": true}
+
+	// L'index retarde d'environ 1,3 s sur une écriture : on attend qu'il voie
+	// tout le bac à sable. Pas plus d'une requête toutes les deux secondes :
+	// interrogé toutes les demi-secondes, le service n'a montré aucune des
+	// nouvelles ressources en quinze secondes (constaté le 28/11/2026).
+	var res SearchResult
+	for essai := 0; essai < 10; essai++ {
+		var err error
+		res, err = space.SearchAll(ctx, q)
+		if err != nil {
+			t.Fatalf("SearchAll: %v", err)
+		}
+		vus := 0
+		for _, r := range res.Resources {
+			if attendus[r.Path] {
+				vus++
+			}
+		}
+		if vus == len(attendus) {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+
+	vus := map[string]bool{}
+	for _, r := range res.Resources {
+		vus[r.Path] = true
+	}
+	for chemin := range attendus {
+		if !vus[chemin] {
+			t.Errorf("%s absent du résultat filtré (%d ressources, total %d, premières : %v)", chemin, len(res.Resources), res.Total, premiers(res.Resources))
+		}
+	}
+	for _, exclu := range []string{"photo1.png", "leurre.md.png"} {
+		if vus[sandbox+"/"+exclu] {
+			t.Errorf("%s présent malgré le filtre", exclu)
+		}
+	}
+	if res.Truncated {
+		t.Errorf("réponse dite tronquée sous la limite (total %d, %d ressources)", res.Total, len(res.Resources))
+	}
+	if res.Total < 0 {
+		t.Error("total absent : le serveur n'envoie plus Content-Range")
+	}
+
+	// Une limite plus petite que le résultat doit se voir.
+	q.Limit = 2
+	coupe, err := space.SearchAll(ctx, q)
+	if err != nil {
+		t.Fatalf("SearchAll limité: %v", err)
+	}
+	if !coupe.Truncated {
+		t.Errorf("réponse limitée à 2 non signalée tronquée (total %d)", coupe.Total)
+	}
+}
+
+// premiers résume un résultat de recherche pour un message d'échec.
+func premiers(rs []Resource) []string {
+	var out []string
+	for i, r := range rs {
+		if i == 5 {
+			break
+		}
+		out = append(out, r.Path)
+	}
+	return out
+}

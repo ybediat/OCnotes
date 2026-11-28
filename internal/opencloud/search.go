@@ -2,8 +2,11 @@ package opencloud
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // DefaultSearchLimit borne le nombre de résultats demandés au service de
@@ -23,13 +26,12 @@ const DefaultSearchLimit = 5000
 // là-dessus.
 var ErrSearchUnavailable = errors.New("opencloud: service de recherche indisponible")
 
-// searchBody demande au service de recherche toutes les ressources de
-// l'espace, avec les mêmes propriétés qu'un PROPFIND.
+// searchBody demande au service de recherche les ressources qui répondent au
+// motif KQL, avec les mêmes propriétés qu'un PROPFIND.
 //
-// Le motif « * » est du KQL, le langage de requête du service. Les propriétés
-// demandées sont volontairement identiques à celles de propfindBody : la
-// réponse est un multistatus ordinaire, que parseMultistatus lit sans savoir
-// d'où elle vient.
+// Les propriétés demandées sont volontairement identiques à celles de
+// propfindBody : la réponse est un multistatus ordinaire, que parseMultistatus
+// lit sans savoir d'où elle vient.
 const searchBody = `<?xml version="1.0" encoding="utf-8"?>
 <oc:search-files xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
   <d:prop>
@@ -42,12 +44,75 @@ const searchBody = `<?xml version="1.0" encoding="utf-8"?>
     <oc:permissions/>
   </d:prop>
   <oc:search>
-    <oc:pattern>*</oc:pattern>
+    <oc:pattern>%s</oc:pattern>
     <oc:limit>%d</oc:limit>
   </oc:search>
 </oc:search-files>`
 
-// SearchAll énumère en une seule requête toutes les ressources de l'espace.
+// SearchQuery restreint ce que SearchAll demande au serveur.
+//
+// La valeur zéro demande tout l'espace, comme avant : motif « * », sans
+// filtre.
+//
+// Pas de portée : le critère KQL `scope:<fileid>` existe, mais le serveur ne
+// l'applique **qu'après** la limite — mesuré le 28/11/2026, `* scope:` sur un
+// dossier de 13 fichiers avec une limite de 6 ne renvoie rien. Il ne protège
+// donc pas d'un espace rempli de photos, et fausse le total annoncé. Le tri
+// par dossier reste à la charge de l'appelant.
+type SearchQuery struct {
+	// Limit borne le nombre de réponses ; zéro ou moins vaut
+	// DefaultSearchLimit.
+	Limit int
+	// Extensions ne garde que les fichiers dont le nom finit par l'une
+	// d'elles (« .md », en minuscules, point compris). Vide : tous les
+	// fichiers.
+	Extensions []string
+	// Folders ajoute les dossiers aux fichiers retenus par Extensions. Sans
+	// Extensions, les dossiers reviennent de toute façon.
+	Folders bool
+}
+
+// pattern rédige le motif KQL de la requête.
+//
+// Formes mesurées sur un vrai serveur le 28/11/2026, toutes appliquées avant
+// la limite :
+//   - `name:*.md` compare la fin du nom sans tenir compte de la casse
+//     (« MAJ.MD » trouvé, « point.md.png » écarté) ; `ext:md` ne trouve rien ;
+//   - `mediatype:folder` donne les dossiers, vides compris ;
+//   - le OU de dix-sept extensions et des dossiers passe.
+func (q SearchQuery) pattern() string {
+	termes := make([]string, 0, len(q.Extensions)+1)
+	for _, ext := range q.Extensions {
+		termes = append(termes, "name:*"+ext)
+	}
+	if len(termes) > 0 && q.Folders {
+		termes = append(termes, "mediatype:folder")
+	}
+	switch len(termes) {
+	case 0:
+		return "*"
+	case 1:
+		return termes[0]
+	default:
+		return "(" + strings.Join(termes, " OR ") + ")"
+	}
+}
+
+// SearchResult est la réponse du service de recherche.
+type SearchResult struct {
+	Resources []Resource
+	// Total est le nombre de ressources qui répondaient au motif, tel que
+	// le serveur l'annonce dans `Content-Range: rows 0-2/17`, racine de
+	// l'espace comprise ; -1 si l'en-tête manque ou ne se lit pas.
+	Total int
+	// Truncated dit que la limite a coupé la réponse : le serveur annonce
+	// plus de ressources qu'il n'en a envoyé, ou, sans total annoncé, la
+	// réponse atteint la limite. Une liste tronquée n'est pas un inventaire.
+	Truncated bool
+}
+
+// SearchAll énumère en une seule requête les ressources de l'espace qui
+// répondent à q.
 //
 // # Pourquoi ça existe
 //
@@ -57,12 +122,15 @@ const searchBody = `<?xml version="1.0" encoding="utf-8"?>
 // un client puisse compter. Énumérer un arbre demandait jusqu'ici une requête
 // par dossier ; le service de recherche le fait en une.
 //
-// # Trois pièges, tous constatés
+// # Quatre pièges, tous constatés
 //
 //   - **Le chemin de l'URL est ignoré.** Un REPORT envoyé sur un sous-dossier
-//     renvoie exactement les mêmes résultats que sur la racine : la recherche
-//     porte toujours sur l'espace entier. Le filtrage par sous-arbre est donc
-//     à la charge de l'appelant, jamais du serveur.
+//     renvoie exactement les mêmes résultats que sur la racine, et le
+//     critère `scope:` ne filtre qu'après la limite (voir SearchQuery).
+//
+//   - **La limite tronque en silence.** Sans filtre, un espace rempli de
+//     photos épuisait les 5000 places avant les notes. Le total annoncé par
+//     Content-Range permet de le savoir (voir SearchResult).
 //
 //   - **L'index retarde d'environ une seconde et demie.** Une note écrite est
 //     visible immédiatement en PROPFIND, mais n'apparaît ici qu'après ~1,3 s.
@@ -71,15 +139,18 @@ const searchBody = `<?xml version="1.0" encoding="utf-8"?>
 //
 //   - **La racine de l'espace figure dans les résultats**, avec un chemin
 //     vide. Elle est écartée ici : ce n'est pas une ressource de l'arbre.
-func (s *Space) SearchAll(ctx context.Context, limit int) ([]Resource, error) {
+func (s *Space) SearchAll(ctx context.Context, q SearchQuery) (SearchResult, error) {
+	limit := q.Limit
 	if limit <= 0 {
 		limit = DefaultSearchLimit
 	}
 
 	u := *s.davBase
-	body := []byte(fmt.Sprintf(searchBody, limit))
+	var motif strings.Builder
+	_ = xml.EscapeText(&motif, []byte(q.pattern()))
+	body := []byte(fmt.Sprintf(searchBody, motif.String(), limit))
 
-	data, _, err := s.c.do(ctx, "REPORT", &u, body, map[string]string{
+	data, headers, err := s.c.do(ctx, "REPORT", &u, body, map[string]string{
 		"Content-Type": "application/xml",
 	})
 	if err != nil {
@@ -87,16 +158,19 @@ func (s *Space) SearchAll(ctx context.Context, limit int) ([]Resource, error) {
 		// sur un parcours PROPFIND ne ferait qu'échouer une seconde fois, plus
 		// lentement.
 		if errors.Is(err, ErrOffline) {
-			return nil, err
+			return SearchResult{}, err
 		}
-		return nil, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
+		return SearchResult{}, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
 	}
 
 	all, err := parseMultistatus(data, s.davBase.Path)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
+		return SearchResult{}, fmt.Errorf("%w: %v", ErrSearchUnavailable, err)
 	}
 
+	// Compté avant d'écarter la racine : le total du serveur la compte aussi.
+	recues := len(all)
+	total := totalAnnonce(headers.Get("Content-Range"))
 	out := all[:0]
 	for _, r := range all {
 		if r.Path == "" {
@@ -104,5 +178,22 @@ func (s *Space) SearchAll(ctx context.Context, limit int) ([]Resource, error) {
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return SearchResult{
+		Resources: out,
+		Total:     total,
+		Truncated: total > recues || (total < 0 && recues >= limit),
+	}, nil
+}
+
+// totalAnnonce lit le total de `Content-Range: rows 0-2/17`, ou -1.
+func totalAnnonce(valeur string) int {
+	i := strings.LastIndexByte(valeur, '/')
+	if i < 0 || !strings.HasPrefix(strings.TrimSpace(valeur), "rows") {
+		return -1
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(valeur[i+1:]))
+	if err != nil || n < 0 {
+		return -1
+	}
+	return n
 }

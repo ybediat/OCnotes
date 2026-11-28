@@ -321,6 +321,9 @@ func (f *fakeServer) report(w http.ResponseWriter, _ string) {
 	}
 	sort.Strings(entries)
 
+	// Le vrai serveur annonce son total, racine comprise : sans lui, une
+	// réponse qui atteint la limite passe pour tronquée.
+	w.Header().Set("Content-Range", fmt.Sprintf("rows 0-%d/%d", len(entries)-1, len(entries)))
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusMultiStatus)
 	_, _ = fmt.Fprintf(w,
