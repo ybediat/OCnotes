@@ -1,0 +1,11 @@
+Search the text of all notes, and inside the open note.
+
+Pins: pinned notes appear in the side menu.
+
+Note outline: tap a heading to jump to it.
+
+Preview: tick a task with a single tap; very long notes scroll smoothly.
+
+Encrypted Android backup of local accounts (Google account or Seedvault).
+
+Faster: unchanged notes are not downloaded again, an unreachable server is detected sooner, smaller APK.

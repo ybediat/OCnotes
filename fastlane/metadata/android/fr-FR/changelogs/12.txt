@@ -1,0 +1,11 @@
+Recherche dans le texte de toutes les notes, et dans la note ouverte.
+
+Épingles : les notes épinglées apparaissent dans le menu latéral.
+
+Plan de la note : un toucher sur un titre y mène.
+
+Aperçu : une tâche se coche d'un toucher ; les très longues notes défilent sans à-coups.
+
+Sauvegarde Android chiffrée des comptes locaux (compte Google ou Seedvault).
+
+Plus rapide : une note inchangée n'est plus retéléchargée, un serveur injoignable est vite détecté, APK plus léger.
