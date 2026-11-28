@@ -79,7 +79,9 @@ func (a *App) ListAllJSON() (string, error) {
 		return "", err
 	}
 
-	return toJSON(a.listingDepuisIndex(false))
+	out := a.listingDepuisIndex(false)
+	out.Incomplete = index.Incomplete
+	return toJSON(out)
 }
 
 // listingDepuisIndex met en forme l'inventaire du cache.

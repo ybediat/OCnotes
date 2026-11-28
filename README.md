@@ -35,6 +35,12 @@ n'importe quel autre client.
   exclusivement sur l'appareil et peuvent être envoyées vers un serveur plus tard.
 - 🗂️ **Navigation en arbre** dans vos dossiers de notes, avec création,
   renommage et déplacement.
+- 🔎 **Recherche** dans le texte de toutes les notes, et dans la note ouverte,
+  en saisie comme en aperçu.
+- 📌 **Notes épinglées** dans le menu latéral, **plan de la note** pour sauter
+  d'un titre à l'autre, et tâches cochées d'un toucher dans l'aperçu.
+- 💾 **Sauvegarde Android** des notes locales, chiffrée de bout en bout
+  (compte Google ou Seedvault).
 - ⚔️ **Détection de conflits** par ETag : une note modifiée des deux côtés n'est
   jamais écrasée en silence.
 - 📄 **Fichiers Markdown et texte brut** — création et édition des `.md` et

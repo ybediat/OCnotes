@@ -42,6 +42,20 @@ class StockageEpinglesFichiersTest {
     }
 
     @Test
+    fun `la reprise des anciennes epingles est sur le disque avant toute lecture`() = avecDossier { racine ->
+        dossierProfil(racine, idLocal)
+        // Un fil d'écriture qui ne passe jamais : seule l'écriture sans attente
+        // peut avoir posé le fichier.
+        val enAttente = mutableListOf<Runnable>()
+        val lent = StockageEpinglesFichiers(File(racine, AccountRegistry.ACCOUNTS_DIR)) { enAttente += it }
+
+        lent.ecrireSansAttendre(idLocal, setOf("Courses.md"))
+
+        assertEquals(setOf("Courses.md"), lent.lire(idLocal))
+        assertTrue(enAttente.isEmpty())
+    }
+
+    @Test
     fun `aucun fichier veut dire aucune epingle`() = avecDossier { racine ->
         dossierProfil(racine, idLocal)
         assertNull(stockage(racine).lire(idLocal))

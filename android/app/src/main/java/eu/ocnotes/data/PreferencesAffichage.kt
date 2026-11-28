@@ -389,9 +389,22 @@ internal class StockageEpinglesFichiers(
 
     override fun ecrire(idProfil: String, valeur: Set<String>) {
         // Copie prise maintenant : l'appelant peut modifier son ensemble après.
-        val lignes = valeur.filterNot { '\n' in it || '\r' in it }.sorted()
+        val lignes = lignesDe(valeur)
         executer(Runnable { ecrireMaintenant(idProfil, lignes) })
     }
+
+    /**
+     * Écrit tout de suite, sur le fil de l'appelant. Réservé à la reprise des
+     * anciennes épingles : faite en différé, la première lecture du flux
+     * pouvait passer avant elle, trouver le fichier absent, et la première
+     * épingle posée écrasait alors celles qu'on venait de reprendre.
+     */
+    fun ecrireSansAttendre(idProfil: String, valeur: Set<String>) {
+        ecrireMaintenant(idProfil, lignesDe(valeur))
+    }
+
+    private fun lignesDe(valeur: Set<String>): List<String> =
+        valeur.filterNot { '\n' in it || '\r' in it }.sorted()
 
     override fun effacer(idProfil: String) {
         executer(Runnable { fichier(idProfil)?.delete() })
@@ -441,7 +454,7 @@ private fun migrerEpinglesDesPreferences(
         val idProfil = cle.removePrefix(PreferencesAffichage.PREFIXE_EPINGLES_ANCIEN)
         val chemins = (valeur as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty()
         if (chemins.isNotEmpty() && fichiers.lire(idProfil) == null) {
-            fichiers.ecrire(idProfil, normaliserEpingles(chemins))
+            fichiers.ecrireSansAttendre(idProfil, normaliserEpingles(chemins))
         }
         edition.remove(cle)
     }

@@ -434,6 +434,12 @@
     <string name="reglages_police_systeme">Fuente del sistema</string>
 
     <string name="reglages_edition_titre">Edición</string>
+    <string name="reglages_garder_ecran_lecture_titre">Mantener la pantalla encendida al leer</string>
+    <string name="reglages_garder_ecran_lecture_explication">Evita que la pantalla se apague mientras consultas una nota en vista previa.</string>
+    <string name="reglages_garder_ecran_edition_titre">Mantener la pantalla encendida al editar</string>
+    <string name="reglages_garder_ecran_edition_explication">Evita que la pantalla se apague mientras modificas una nota.</string>
+    <string name="reglages_saisie_automatique_titre">Autocompletado en el editor</string>
+    <string name="reglages_saisie_automatique_explication">Permite que el servicio de autocompletado del teléfono (Google, gestor de contraseñas) lea el campo de edición y, por tanto, el texto de tus notas. No afecta a las sugerencias del teclado.</string>
 
     <string name="reglages_sync_titre">Sincronización</string>
     <string name="reglages_en_attente">Operaciones pendientes</string>
