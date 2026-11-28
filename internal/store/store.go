@@ -1103,27 +1103,35 @@ func (s *Store) Delete(itemPath string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	expectedETag := s.expectedETagLocked(itemPath)
+	expectedETag, vue := s.expectedVersionLocked(itemPath)
 	if s.folders[itemPath] {
 		return fmt.Errorf("store: [STRUCTURAL_OFFLINE_FOLDER] suppression différée du dossier %s refusée", itemPath)
 	}
 	s.dropLocked(itemPath)
-	s.enqueueLocked(Operation{Kind: OpDelete, Path: itemPath, ExpectedETag: expectedETag})
+	s.enqueueLocked(Operation{Kind: OpDelete, Path: itemPath, ExpectedETag: expectedETag, ExpectedSeen: vue})
 	return s.save()
 }
 
-// expectedETagLocked retrouve la version observée avant qu'une opération locale
-// ne retire ou ne déplace son entrée. Une valeur vide est volontairement
-// conservée : une ancienne file ne doit jamais autoriser une mutation distante
+// expectedVersionLocked retrouve la version observée avant qu'une opération
+// locale ne retire ou ne déplace son entrée. Un ETag vide est volontairement
+// conservé : une ancienne file ne doit jamais autoriser une mutation distante
 // destructive sans version de référence.
-func (s *Store) expectedETagLocked(itemPath string) string {
+//
+// Une note connue sans ETag ni contenu — vue par la seule recherche — a
+// encore sa taille et sa date : elles servent de référence à défaut (voir
+// SeenVersion). Une entrée du cache n'en reçoit jamais : sans ETag, c'est une
+// note créée ici, que le serveur n'a jamais vue.
+func (s *Store) expectedVersionLocked(itemPath string) (string, *SeenVersion) {
 	if entry, ok := s.entries[itemPath]; ok {
-		return entry.ETag
+		return entry.ETag, nil
 	}
 	if known, ok := s.known[itemPath]; ok {
-		return known.ETag
+		if known.ETag == "" && !known.ModTime.IsZero() {
+			return "", &SeenVersion{Size: known.Size, ModTime: known.ModTime}
+		}
+		return known.ETag, nil
 	}
-	return ""
+	return "", nil
 }
 
 // dropLocked retire du cache un chemin et tout ce qu'il contient.
@@ -1183,7 +1191,7 @@ func (s *Store) renameLocked(from, to string, enqueue, refuseTaken bool) error {
 		return nil
 	}
 
-	expectedETag := s.expectedETagLocked(from)
+	expectedETag, vue := s.expectedVersionLocked(from)
 	if enqueue && s.folders[from] {
 		return fmt.Errorf("store: [STRUCTURAL_OFFLINE_FOLDER] déplacement différé du dossier %s refusé", from)
 	}
@@ -1252,7 +1260,7 @@ func (s *Store) renameLocked(from, to string, enqueue, refuseTaken bool) error {
 	s.renameKnownLocked(from, to)
 
 	if enqueue {
-		s.enqueueLocked(Operation{Kind: OpMove, Path: from, Target: to, ExpectedETag: expectedETag})
+		s.enqueueLocked(Operation{Kind: OpMove, Path: from, Target: to, ExpectedETag: expectedETag, ExpectedSeen: vue})
 	}
 	// Réinscrites après le déplacement, jamais avant : tant que le serveur n'a
 	// pas vu le nouveau chemin, il n'y a rien à y écrire.

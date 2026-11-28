@@ -232,6 +232,17 @@ func (l *Library) Stat(ctx context.Context, itemPath string) (string, error) {
 	return resource.ETag, nil
 }
 
+// StatVersion renvoie, en plus de l'ETag, la taille et la date d'une
+// ressource : la référence du cache quand il n'a pas d'ETag (voir
+// store.SeenVersion).
+func (l *Library) StatVersion(ctx context.Context, itemPath string) (string, int64, time.Time, error) {
+	resource, err := l.backend.Stat(ctx, l.resolve(itemPath))
+	if err != nil {
+		return "", 0, time.Time{}, err
+	}
+	return resource.ETag, resource.Size, resource.ModTime, nil
+}
+
 // SaveNew écrit une note en exigeant qu'elle n'existe pas encore côté serveur.
 //
 // Réservé aux notes créées hors connexion, dont on ignore si le nom est déjà

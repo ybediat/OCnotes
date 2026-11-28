@@ -32,6 +32,36 @@ type Operation struct {
 	Path         string `json:"path"`
 	Target       string `json:"target,omitempty"`
 	ExpectedETag string `json:"expectedETag,omitempty"`
+	// ExpectedSeen sert de référence à défaut d'ETag : la taille et la date
+	// que la liste montrait. Une note connue par la seule recherche n'a pas
+	// d'ETag (le serveur le renvoie vide, constaté le 28/11/2026), et la
+	// liste plate ne liste aucun dossier qui le compléterait.
+	ExpectedSeen *SeenVersion `json:"expectedSeen,omitempty"`
+}
+
+// SeenVersion est ce que l'utilisateur a vu d'une note dont il n'a jamais eu
+// le contenu : sa taille et sa date dans la liste.
+//
+// C'est une référence plus faible qu'un ETag, mais c'est exactement ce sur
+// quoi il a fondé son geste. Deux modifications de même taille dans la même
+// seconde passeraient inaperçues ; une date qui ne se compare pas, elle, ne
+// fait que ramener au conflit, comme sans référence du tout.
+type SeenVersion struct {
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"modTime"`
+}
+
+// versionStatter est la capacité, facultative, de lire la taille et la date
+// d'une ressource en plus de son ETag. *notes.Library l'a ; un Remote qui ne
+// l'a pas retombe sur le conflit, le comportement d'avant.
+type versionStatter interface {
+	StatVersion(ctx context.Context, itemPath string) (etag string, size int64, modTime time.Time, err error)
+}
+
+// memeVersionVue dit si le serveur montre encore ce que l'utilisateur a vu.
+// La date se compare à la seconde : getlastmodified n'a pas mieux.
+func memeVersionVue(vue SeenVersion, size int64, modTime time.Time) bool {
+	return vue.Size == size && vue.ModTime.Truncate(time.Second).Equal(modTime.Truncate(time.Second))
 }
 
 // Remote est la partie de la bibliothèque de notes dont la synchronisation a
@@ -385,7 +415,7 @@ func (s *Store) apply(ctx context.Context, remote Remote, op Operation, report *
 // et MOVE, cette lecture est la barrière qui évite le cas courant de perte.
 func (s *Store) structuralChange(ctx context.Context, remote Remote, op Operation) (bool, error) {
 	if op.ExpectedETag == "" {
-		return true, nil
+		return s.changedSinceSeen(ctx, remote, op)
 	}
 	etag, err := remote.Stat(ctx, op.Path)
 	if errors.Is(err, opencloud.ErrNotFound) {
@@ -395,6 +425,25 @@ func (s *Store) structuralChange(ctx context.Context, remote Remote, op Operatio
 		return false, err
 	}
 	return etag != op.ExpectedETag, nil
+}
+
+// changedSinceSeen remplace la comparaison d'ETag quand l'opération n'en a
+// pas. Sans taille ni date vues, ou sans moyen de les relire, la note passe
+// pour changée : une ancienne file ne doit jamais autoriser une mutation
+// destructive sans référence.
+func (s *Store) changedSinceSeen(ctx context.Context, remote Remote, op Operation) (bool, error) {
+	statter, ok := remote.(versionStatter)
+	if op.ExpectedSeen == nil || !ok {
+		return true, nil
+	}
+	_, size, modTime, err := statter.StatVersion(ctx, op.Path)
+	if errors.Is(err, opencloud.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !memeVersionVue(*op.ExpectedSeen, size, modTime), nil
 }
 
 func (s *Store) resolveDeleteConflict(ctx context.Context, remote Remote, notePath string) (*Conflict, error) {
