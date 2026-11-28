@@ -22,6 +22,11 @@ type chercheur struct {
 	appels   int
 	tronque  bool
 	derniere opencloud.SearchQuery
+	// annonce, quand il est positif, est le total que le serveur dit avoir :
+	// une requête dont la limite est en dessous revient tronquée. plafond
+	// imite un serveur qui borne lui-même sa limite.
+	annonce int
+	plafond int
 }
 
 func (c *chercheur) SearchAll(ctx context.Context, q opencloud.SearchQuery) (opencloud.SearchResult, error) {
@@ -31,6 +36,13 @@ func (c *chercheur) SearchAll(ctx context.Context, q opencloud.SearchQuery) (ope
 		return opencloud.SearchResult{}, c.echec
 	}
 	out, err := c.toutes()
+	if c.annonce > 0 {
+		limite := q.Limit
+		if c.plafond > 0 && (limite <= 0 || limite > c.plafond) {
+			limite = c.plafond
+		}
+		return opencloud.SearchResult{Resources: out, Total: c.annonce, Truncated: limite < c.annonce}, err
+	}
 	return opencloud.SearchResult{Resources: out, Total: -1, Truncated: c.tronque}, err
 }
 
@@ -246,6 +258,21 @@ func TestListAllParRechercheNeDemandeQueLesFormatsLisibles(t *testing.T) {
 			t.Errorf("format %s demandé alors que la liste ne l'affiche pas", ext)
 		}
 	}
+	// Dans l'autre sens, une liste large de formats courants : un format que
+	// IsNote apprendrait sans passer par requeteInventaire manquerait à
+	// l'inventaire, et ses épingles seraient élaguées.
+	candidats := []string{
+		".md", ".markdown", ".mdown", ".mkd", ".mdwn", ".mkdn", ".txt", ".text",
+		".rst", ".org", ".adoc", ".tex", ".html", ".htm", ".rtf",
+		".conf", ".cfg", ".ini", ".yaml", ".yml", ".toml", ".json", ".xml", ".csv", ".tsv", ".log",
+		".docx", ".odt", ".doc", ".pdf", ".epub",
+		".png", ".jpg", ".jpeg", ".gif", ".svg", ".mp3", ".mp4", ".zip",
+	}
+	for _, ext := range candidats {
+		if IsNote("x"+ext) && !demandes[ext] {
+			t.Errorf("format %s non demandé : ses notes manqueraient à l'inventaire", ext)
+		}
+	}
 	for _, nom := range []string{"a.md", "b.MARKDOWN", "c.txt", "d.yaml", "e.docx", "f.odt"} {
 		ext := strings.ToLower(nom[strings.LastIndex(nom, "."):])
 		if !demandes[ext] {
@@ -293,5 +320,66 @@ func TestListAllHorsConnexionNeRepliePas(t *testing.T) {
 
 	if _, err := lib.ListAll(context.Background()); !errors.Is(err, opencloud.ErrOffline) {
 		t.Fatalf("erreur = %v, attendu ErrOffline", err)
+	}
+}
+
+// Une réponse tronquée dont le total reste raisonnable est redemandée à sa
+// vraie taille : l'inventaire vient de la recherche, sans parcours.
+func TestListAllRechercheTronqueeRelanceASaTaille(t *testing.T) {
+	backend := newFakeBackend()
+	backend.seed(semis()...)
+	c := &chercheur{fakeBackend: backend, annonce: opencloud.DefaultSearchLimit + 1}
+
+	lib, err := NewLibrary(c, racine)
+	if err != nil {
+		t.Fatalf("NewLibrary: %v", err)
+	}
+	index, err := lib.ListAll(context.Background())
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if !index.FromSearch {
+		t.Error("parcours alors que la relance suffisait")
+	}
+	if c.appels != 2 {
+		t.Errorf("%d recherches, attendu 2", c.appels)
+	}
+	if c.derniere.Limit < c.annonce {
+		t.Errorf("relance limitée à %d, sous le total annoncé %d", c.derniere.Limit, c.annonce)
+	}
+}
+
+// Trop grande pour une relance, ou encore tronquée par un serveur qui borne
+// sa limite : le parcours prend le relais.
+func TestListAllRechercheTronqueeSansRelanceUtile(t *testing.T) {
+	cas := map[string]struct {
+		chercheur *chercheur
+		appels    int
+	}{
+		"total démesuré":   {&chercheur{annonce: limiteRelance + 1}, 1},
+		"serveur plafonné": {&chercheur{annonce: opencloud.DefaultSearchLimit + 1, plafond: opencloud.DefaultSearchLimit}, 2},
+	}
+	for nom, cs := range cas {
+		t.Run(nom, func(t *testing.T) {
+			backend := newFakeBackend()
+			backend.seed(semis()...)
+			c := cs.chercheur
+			c.fakeBackend = backend
+
+			lib, err := NewLibrary(c, racine)
+			if err != nil {
+				t.Fatalf("NewLibrary: %v", err)
+			}
+			index, err := lib.ListAll(context.Background())
+			if err != nil {
+				t.Fatalf("ListAll: %v", err)
+			}
+			if index.FromSearch {
+				t.Error("FromSearch vrai sur une recherche restée tronquée")
+			}
+			if c.appels != cs.appels {
+				t.Errorf("%d recherches, attendu %d", c.appels, cs.appels)
+			}
+		})
 	}
 }

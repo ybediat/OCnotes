@@ -86,12 +86,25 @@ func (l *Library) ListAll(ctx context.Context) (Index, error) {
 // sait ouvrir (voir requeteInventaire). Sans cela, un espace rempli de photos
 // épuisait la limite avant les notes, et l'inventaire, dit complet, en
 // manquait : les épingles de ces notes étaient retirées. Une réponse que le
-// serveur dit tronquée est refusée, et ListAll passe au parcours, plus lent
-// mais complet.
+// serveur dit tronquée est redemandée une fois à sa vraie taille, quand elle
+// reste raisonnable (voir limiteRelance) ; sinon, ou si elle est encore
+// tronquée, ListAll passe au parcours, plus lent mais complet.
 func (l *Library) listAllViaSearch(ctx context.Context, s Searcher) (Index, error) {
-	resultat, err := s.SearchAll(ctx, requeteInventaire())
+	requete := requeteInventaire()
+	resultat, err := s.SearchAll(ctx, requete)
 	if err != nil {
 		return Index{}, err
+	}
+	if resultat.Truncated && resultat.Total > 0 && resultat.Total <= limiteRelance {
+		// Une troncature est déterministe : sans cette relance, un espace
+		// au-delà de la limite refaisait tout le parcours à chaque
+		// rafraîchissement. La marge couvre les notes écrites entre les deux
+		// requêtes.
+		requete.Limit = resultat.Total + margeRelance
+		resultat, err = s.SearchAll(ctx, requete)
+		if err != nil {
+			return Index{}, err
+		}
 	}
 	if resultat.Truncated {
 		return Index{}, errRechercheTronquee
@@ -112,6 +125,14 @@ func (l *Library) listAllViaSearch(ctx context.Context, s Searcher) (Index, erro
 	index.sort()
 	return index, nil
 }
+
+// limiteRelance borne la relance d'une recherche tronquée. Au-delà, la
+// réponse pèserait des dizaines de mégaoctets (3,3 Mo pour 3000 notes,
+// mesuré le 28/11/2026) : le parcours, dossier par dossier, reste préférable.
+const limiteRelance = 4 * opencloud.DefaultSearchLimit
+
+// margeRelance est le jeu laissé à la relance au-dessus du total annoncé.
+const margeRelance = 100
 
 // requeteInventaire demande les dossiers et les notes de tout format lisible
 // (voir IsNote), dans tout l'espace : le serveur ne sait pas restreindre à un
