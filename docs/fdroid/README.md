@@ -71,8 +71,9 @@ tourne `go test ./...` à chaque itération de développement.
 
 `armeabi-v7a` n'est pas exclue par principe mais faute de pouvoir la tester :
 les images système ARM 32 bits s'arrêtent à l'API 25, et `minSdk` vaut 26. Le
-cœur Go, lui, est propre en 32 bits — pas de `sync/atomic`, pas de `unsafe`, pas
-de cgo, toutes les tailles en `int64` — et la suite unitaire complète passe
+cœur Go, lui, est propre en 32 bits — pas de `unsafe`, pas de cgo, toutes les
+tailles en `int64`, et pour seul compteur atomique un `atomic.Uint64`, que Go
+aligne lui-même en 32 bits depuis la 1.19 — et la suite unitaire complète passe
 compilée et exécutée en 32 bits :
 
 ```bash

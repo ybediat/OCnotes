@@ -28,6 +28,12 @@ space: readable from the web interface and usable by any other client.
 - Local-only mode: no server and no account are required.
 - Folder tree navigation, creation, renaming, moving, and conflict detection
   through ETags.
+- Search the text of all notes, and inside the open note, while editing or in
+  preview.
+- Pinned notes in the side menu, a note outline to jump between headings, and
+  tasks ticked with a tap in the preview.
+- End-to-end encrypted Android backup of local notes (Google account or
+  Seedvault).
 - Create and edit `.md` and `.txt` files; view `.docx` and `.odt` documents in
   read-only mode.
 - French, English, Spanish, and German interfaces.

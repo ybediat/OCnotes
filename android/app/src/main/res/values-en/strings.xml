@@ -452,6 +452,12 @@
     <string name="reglages_police_systeme">System font</string>
 
     <string name="reglages_edition_titre">Editing</string>
+    <string name="reglages_garder_ecran_lecture_titre">Keep the screen on while reading</string>
+    <string name="reglages_garder_ecran_lecture_explication">Prevents the screen from turning off while viewing a note in preview.</string>
+    <string name="reglages_garder_ecran_edition_titre">Keep the screen on while editing</string>
+    <string name="reglages_garder_ecran_edition_explication">Prevents the screen from turning off while editing a note.</string>
+    <string name="reglages_saisie_automatique_titre">Autofill in the editor</string>
+    <string name="reglages_saisie_automatique_explication">Lets the phone\'s autofill service (Google, password manager) read the editing field, and therefore the text of your notes. Has no effect on keyboard suggestions.</string>
 
     <string name="reglages_sync_titre">Synchronization</string>
     <string name="reglages_en_attente">Pending operations</string>

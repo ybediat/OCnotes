@@ -1,10 +1,12 @@
 package eu.ocnotes.ui.browser
 
 import eu.ocnotes.data.FolderEntryDto
+import eu.ocnotes.data.FolderListingDto
 import eu.ocnotes.data.normaliserEpingles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -284,5 +286,14 @@ class EpinglesTest {
             ),
             lignes,
         )
+    }
+
+    @Test
+    fun `seul un inventaire complet venu du serveur peut retirer des epingles`() {
+        assertTrue(inventairePeutElaguer(FolderListingDto()))
+        // Servi sans réseau, ou avec un sous-dossier muet : ce qui manque n'est
+        // pas absent du serveur.
+        assertFalse(inventairePeutElaguer(FolderListingDto(fromCache = true)))
+        assertFalse(inventairePeutElaguer(FolderListingDto(incomplete = true)))
     }
 }

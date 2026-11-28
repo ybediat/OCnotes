@@ -295,3 +295,49 @@ func TestListAllHorsConnexionNeRepliePas(t *testing.T) {
 		t.Fatalf("erreur = %v, attendu ErrOffline", err)
 	}
 }
+
+// listeEnPanne fait échouer le listing d'un dossier, comme un partage cassé
+// ou une erreur serveur qui se répète.
+type listeEnPanne struct {
+	*fakeBackend
+	panne string
+}
+
+func (l *listeEnPanne) List(ctx context.Context, dir string) ([]opencloud.Resource, error) {
+	if CleanPath(dir) == l.panne {
+		return nil, errors.New("fake: HTTP 500")
+	}
+	return l.fakeBackend.List(ctx, dir)
+}
+
+// Un sous-dossier muet ne fait pas échouer le parcours, mais l'inventaire le
+// dit : ce qui y manque n'est pas absent du serveur.
+func TestListAllParcoursSignaleUnSousDossierSaute(t *testing.T) {
+	backend := newFakeBackend()
+	backend.seed(semis()...)
+
+	lib, err := NewLibrary(&listeEnPanne{fakeBackend: backend, panne: racine + "/Projets"}, racine)
+	if err != nil {
+		t.Fatalf("NewLibrary: %v", err)
+	}
+	index, err := lib.ListAll(context.Background())
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if !index.Incomplete {
+		t.Error("Incomplete faux alors qu'un sous-dossier n'a pas répondu")
+	}
+	for _, n := range index.Notes {
+		if strings.HasPrefix(n.Path, "Projets/") {
+			t.Errorf("note d'un dossier qui n'a pas répondu : %s", n.Path)
+		}
+	}
+
+	complet, err := NewLibrary(backend, racine)
+	if err != nil {
+		t.Fatalf("NewLibrary: %v", err)
+	}
+	if index, _ := complet.ListAll(context.Background()); index.Incomplete {
+		t.Error("Incomplete vrai sur un parcours sans échec")
+	}
+}

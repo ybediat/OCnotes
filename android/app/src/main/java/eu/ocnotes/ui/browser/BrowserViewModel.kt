@@ -544,14 +544,14 @@ class BrowserViewModel(
      * Retire les épingles dont la note n'existe plus — renommée ou supprimée
      * depuis le web, par exemple.
      *
-     * Jamais sur un inventaire de repli, servi sans réseau, qui peut manquer
-     * des notes : il masque les orphelines sans rien effacer. Sur un
+     * Jamais sur un inventaire qui peut manquer des notes (voir
+     * [inventairePeutElaguer]) : il masque les orphelines sans rien effacer. Sur un
      * inventaire venu du serveur ou du mode local (`fromCache` y est toujours
      * faux), [ElagageEpingles] n'efface qu'une épingle absente deux fois, et
      * jamais sur une lecture lancée avant un renommage.
      */
     private fun elaguerEpingles(listing: FolderListingDto, jeton: JetonInventaire) {
-        if (listing.fromCache) return
+        if (!inventairePeutElaguer(listing)) return
         val connues = listing.entries.mapTo(HashSet()) { it.path }
         modifierEpingles { elagage.appliquer(it, connues, jeton) }
     }

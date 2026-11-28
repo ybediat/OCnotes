@@ -1314,7 +1314,11 @@ type folderListing struct {
 
 	// FromCache signale un listing servi hors connexion : l'interface peut
 	// alors prévenir que la vue peut être incomplète.
-	FromCache       bool `json:"fromCache"`
+	FromCache bool `json:"fromCache"`
+	// Incomplete signale un inventaire dont un sous-dossier n'a pas répondu
+	// (ListAllJSON seulement) : ce qui y manque n'est pas pour autant absent
+	// du serveur.
+	Incomplete      bool `json:"incomplete,omitempty"`
 	CanCreateFile   bool `json:"canCreateFile"`
 	CanCreateFolder bool `json:"canCreateFolder"`
 }
