@@ -292,3 +292,27 @@ func TestHTTPError405NonTraduit(t *testing.T) {
 		t.Error("405 ne doit pas se traduire en ErrExists hors de Mkdir")
 	}
 }
+
+// Un verrou (423) et un espace plein (507) portent leur propre étiquette :
+// sous [HTTP], Android affichait « serveur injoignable » à un serveur qui
+// répondait parfaitement (constaté le 28/11/2026).
+func TestHTTPErrorVerrouEtQuota(t *testing.T) {
+	for status, code := range map[int]string{
+		http.StatusLocked:              CodeLocked,
+		http.StatusInsufficientStorage: CodeQuotaExceeded,
+	} {
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		})
+		_, err := c.ListDrives(context.Background())
+		if err == nil {
+			t.Fatalf("HTTP %d : une erreur était attendue", status)
+		}
+		if !strings.Contains(err.Error(), "["+code+"]") {
+			t.Errorf("HTTP %d : %q ne porte pas [%s]", status, err, code)
+		}
+		if errors.Is(err, ErrOffline) || errors.Is(err, ErrUnauthorized) {
+			t.Errorf("HTTP %d : ne doit pas condamner la passe de synchro", status)
+		}
+	}
+}

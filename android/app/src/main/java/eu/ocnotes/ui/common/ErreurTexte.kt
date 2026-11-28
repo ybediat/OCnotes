@@ -30,7 +30,12 @@ fun OCnotesException.texte(): Texte = when (category) {
     ErrorCategory.CONFLICT -> Texte.de(R.string.err_conflit)
     ErrorCategory.NOT_FOUND -> Texte.de(R.string.err_introuvable)
     ErrorCategory.OFFLINE -> Texte.de(R.string.err_hors_ligne)
-    ErrorCategory.HTTP -> Texte.de(R.string.err_http)
+    ErrorCategory.HTTP -> when (code) {
+        // Le serveur répond, mais refuse : « injoignable » serait faux.
+        "LOCKED" -> Texte.de(R.string.err_verrouillee)
+        "QUOTA_EXCEEDED" -> Texte.de(R.string.err_espace_plein)
+        else -> Texte.de(R.string.err_http)
+    }
     ErrorCategory.LOCAL -> texteLocal(code) ?: repli(rawMessage)
 }
 

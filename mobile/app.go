@@ -2889,6 +2889,8 @@ func ErrorCode(message string) string {
 		opencloud.CodeConflict,
 		opencloud.CodeNotFound,
 		opencloud.CodeOffline,
+		opencloud.CodeLocked,
+		opencloud.CodeQuotaExceeded,
 		opencloud.CodeHTTP,
 	} {
 		if strings.Contains(message, "["+code+"]") {

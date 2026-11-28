@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -224,5 +225,42 @@ func TestIndexSuitLeRenommageDUnDossier(t *testing.T) {
 	}
 	if contient(got, "vieux/a.md") {
 		t.Errorf("ancien chemin conservé : %v", got)
+	}
+}
+
+// L'inventaire par recherche arrive sans ETag (le serveur le renvoie vide,
+// constaté le 28/11/2026). Une note jamais ouverte, supprimée hors connexion,
+// doit pourtant partir : la version de référence vient du listing du dossier,
+// et un inventaire suivant sans ETag ne l'efface pas.
+func TestSuppressionHorsConnexionDUneNoteConnueParLaRecherche(t *testing.T) {
+	s := newStore(t)
+	r := newFakeRemote()
+	r.files["a.md"] = "contenu"
+	r.etags["a.md"] = `"e1"`
+
+	// Recherche (sans ETag), puis listing du dossier (avec), puis de nouveau
+	// la recherche : l'ordre que suit l'application en liste plate.
+	if err := s.SetIndex([]Known{{Path: "a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
+		t.Fatalf("SetIndex: %v", err)
+	}
+	if err := s.RememberPermissions(FolderKnown{}, []Known{{Path: "a.md", ETag: `"e1"`, Size: 7, ModTime: jadis}}, nil); err != nil {
+		t.Fatalf("RememberPermissions: %v", err)
+	}
+	if err := s.SetIndex([]Known{{Path: "a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
+		t.Fatalf("SetIndex: %v", err)
+	}
+
+	if err := s.Delete("a.md"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	report, err := s.Push(context.Background(), r)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if len(report.Conflicts) != 0 {
+		t.Fatalf("conflit sur une note que personne n'a modifiée : %+v", report.Conflicts)
+	}
+	if _, reste := r.files["a.md"]; reste {
+		t.Error("la note est toujours sur le serveur")
 	}
 }
