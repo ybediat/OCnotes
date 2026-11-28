@@ -239,7 +239,9 @@ func TestSuppressionHorsConnexionDUneNoteConnueParLaRecherche(t *testing.T) {
 	r.etags["a.md"] = `"e1"`
 
 	// Recherche (sans ETag), puis listing du dossier (avec), puis de nouveau
-	// la recherche : l'ordre que suit l'application en liste plate.
+	// la recherche : l'ordre que suit l'application en arborescence. La liste
+	// plate ne liste aucun dossier : voir
+	// TestListePlateSuppressionHorsConnexionSansETag.
 	if err := s.SetIndex([]Known{{Path: "a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
 		t.Fatalf("SetIndex: %v", err)
 	}
@@ -262,5 +264,136 @@ func TestSuppressionHorsConnexionDUneNoteConnueParLaRecherche(t *testing.T) {
 	}
 	if _, reste := r.files["a.md"]; reste {
 		t.Error("la note est toujours sur le serveur")
+	}
+}
+
+// remoteAvecVersion ajoute au serveur factice la lecture de la taille et de la
+// date, comme *notes.Library. La taille est celle du contenu ; la date est
+// celle qu'on lui donne, jadis par défaut.
+type remoteAvecVersion struct {
+	*fakeRemote
+	dates map[string]time.Time
+}
+
+func (r *remoteAvecVersion) StatVersion(ctx context.Context, p string) (string, int64, time.Time, error) {
+	etag, err := r.fakeRemote.Stat(ctx, p)
+	if err != nil {
+		return "", 0, time.Time{}, err
+	}
+	date, ok := r.dates[p]
+	if !ok {
+		date = jadis
+	}
+	return etag, int64(len(r.files[p])), date, nil
+}
+
+// La liste plate ne fait que la recherche : aucun listing de dossier ne vient
+// compléter l'ETag. La taille et la date vues dans la liste servent alors de
+// référence, et une note que personne n'a touchée part sans conflit.
+func TestListePlateSuppressionHorsConnexionSansETag(t *testing.T) {
+	s := newStore(t)
+	r := &remoteAvecVersion{fakeRemote: newFakeRemote()}
+	r.files["Projets/a.md"] = "contenu"
+	r.etags["Projets/a.md"] = `"e1"`
+
+	// Date vue avec une précision que getlastmodified n'a pas : la
+	// comparaison se fait à la seconde.
+	vue := jadis.Add(300 * time.Millisecond)
+	if err := s.SetIndex([]Known{{Path: "Projets/a.md", Size: 7, ModTime: vue}}, nil); err != nil {
+		t.Fatalf("SetIndex: %v", err)
+	}
+	if err := s.Delete("Projets/a.md"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	report, err := s.Push(context.Background(), r)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if len(report.Conflicts) != 0 {
+		t.Fatalf("conflit sur une note que personne n'a modifiée : %+v", report.Conflicts)
+	}
+	if _, reste := r.files["Projets/a.md"]; reste {
+		t.Error("la note est toujours sur le serveur")
+	}
+}
+
+// Modifiée sur le serveur depuis ce que la liste montrait, la note n'est pas
+// supprimée : elle revient, avec un conflit.
+func TestListePlateSuppressionHorsConnexionNoteModifieeAilleurs(t *testing.T) {
+	for nom, modifier := range map[string]func(r *remoteAvecVersion){
+		"date":   func(r *remoteAvecVersion) { r.dates["Projets/a.md"] = jadis.Add(time.Minute) },
+		"taille": func(r *remoteAvecVersion) { r.files["Projets/a.md"] = "contenu modifié" },
+	} {
+		t.Run(nom, func(t *testing.T) {
+			s := newStore(t)
+			r := &remoteAvecVersion{fakeRemote: newFakeRemote(), dates: map[string]time.Time{}}
+			r.files["Projets/a.md"] = "contenu"
+			r.etags["Projets/a.md"] = `"e1"`
+			if err := s.SetIndex([]Known{{Path: "Projets/a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
+				t.Fatalf("SetIndex: %v", err)
+			}
+			if err := s.Delete("Projets/a.md"); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			modifier(r)
+
+			report, err := s.Push(context.Background(), r)
+			if err != nil {
+				t.Fatalf("Push: %v", err)
+			}
+			if len(report.Conflicts) != 1 {
+				t.Errorf("%d conflits, attendu 1", len(report.Conflicts))
+			}
+			if _, reste := r.files["Projets/a.md"]; !reste {
+				t.Error("note supprimée alors qu'elle avait changé sur le serveur")
+			}
+		})
+	}
+}
+
+// Le renommage hors connexion suit la même règle. Sans référence, il ne
+// pouvait même pas aboutir à un conflit : la résolution exige une copie
+// locale, qu'une note jamais ouverte n'a pas.
+func TestListePlateRenommageHorsConnexionSansETag(t *testing.T) {
+	s := newStore(t)
+	r := &remoteAvecVersion{fakeRemote: newFakeRemote()}
+	r.files["Projets/a.md"] = "contenu"
+	r.etags["Projets/a.md"] = `"e1"`
+	if err := s.SetIndex([]Known{{Path: "Projets/a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
+		t.Fatalf("SetIndex: %v", err)
+	}
+	if err := s.Rename("Projets/a.md", "Projets/b.md"); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	report, err := s.Push(context.Background(), r)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if report.Moved != 1 || len(report.Conflicts) != 0 {
+		t.Errorf("Moved = %d, conflits = %d ; attendu 1 et 0", report.Moved, len(report.Conflicts))
+	}
+	if _, ok := r.files["Projets/b.md"]; !ok {
+		t.Error("la note n'a pas été renommée sur le serveur")
+	}
+}
+
+// Un serveur qui ne sait pas relire taille et date ne doit rien autoriser
+// de plus qu'avant : la suppression sans ETag reste un conflit.
+func TestSuppressionSansETagNiVersionReste(t *testing.T) {
+	s := newStore(t)
+	r := newFakeRemote()
+	r.files["Projets/a.md"] = "contenu"
+	r.etags["Projets/a.md"] = `"e1"`
+	if err := s.SetIndex([]Known{{Path: "Projets/a.md", Size: 7, ModTime: jadis}}, nil); err != nil {
+		t.Fatalf("SetIndex: %v", err)
+	}
+	if err := s.Delete("Projets/a.md"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.Push(context.Background(), r); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if _, reste := r.files["Projets/a.md"]; !reste {
+		t.Error("note supprimée sans aucune référence de version")
 	}
 }
