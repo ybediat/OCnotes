@@ -101,6 +101,9 @@ fun categorieDuCode(code: String): ErrorCategory = when (code) {
     "CONFLICT" -> ErrorCategory.CONFLICT
     "NOTFOUND" -> ErrorCategory.NOT_FOUND
     "OFFLINE" -> ErrorCategory.OFFLINE
-    "HTTP" -> ErrorCategory.HTTP
+    // Verrou (423) et espace plein (507) : des refus du serveur qui passeront
+    // plus tard, donc des erreurs HTTP réessayables. Seule leur formulation
+    // diffère (voir ErreurTexte).
+    "HTTP", "LOCKED", "QUOTA_EXCEEDED" -> ErrorCategory.HTTP
     else -> ErrorCategory.LOCAL
 }

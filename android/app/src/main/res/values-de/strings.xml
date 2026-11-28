@@ -44,6 +44,8 @@
     <string name="err_conflit">Diese Notiz wurde in der Zwischenzeit woanders geändert.</string>
     <string name="err_introuvable">Auf dem Server nicht auffindbar. Die Notiz oder der Ordner wurde möglicherweise von einem anderen Gerät aus gelöscht.</string>
     <string name="err_http">Der Server ist derzeit nicht erreichbar.</string>
+    <string name="err_verrouillee">Diese Notiz ist gerade von einer anderen Anwendung gesperrt.</string>
+    <string name="err_espace_plein">Ihr Speicherplatz auf dem Server ist voll.</string>
     <string name="err_hors_ligne">Server nicht erreichbar. Versuchen Sie es erneut, sobald die Netzwerkverbindung wiederhergestellt ist.</string>
     <string name="err_inconnue">Vorgang nicht möglich.</string>
 

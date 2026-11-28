@@ -40,6 +40,16 @@ func TestErrorCodePrioriteTransport(t *testing.T) {
 				notes.ForbiddenNameChars(),
 			notes.CodeNameForbiddenChars,
 		},
+		{
+			// Un verrou ou un espace plein enveloppé par le cache : la cause
+			// profonde l'emporte, comme pour les autres codes de transport.
+			"store: [STORAGE_IO] sauvegarde de a.md: opencloud: [LOCKED] PUT: HTTP 423",
+			opencloud.CodeLocked,
+		},
+		{
+			"store: [STORAGE_IO] sauvegarde de a.md: opencloud: [QUOTA_EXCEEDED] PUT: HTTP 507",
+			opencloud.CodeQuotaExceeded,
+		},
 		{"mobile: aucune session ouverte, appeler Connect", ""},
 		{"", ""},
 	}

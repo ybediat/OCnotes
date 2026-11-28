@@ -40,6 +40,16 @@ const (
 	CodeNotFound     = "NOTFOUND"
 	CodeHTTP         = "HTTP"
 	CodeOffline      = "OFFLINE"
+
+	// CodeLocked : 423, la ressource est verrouillée par un autre client
+	// (application Office, client de bureau). Le serveur annonce « Dav: 1, 3 »
+	// sans la classe 2, mais un LOCK y fonctionne bel et bien : un verrou fait
+	// refuser PUT, MOVE et DELETE (constaté le 28/11/2026). L'éditeur web
+	// Markdown, lui, ne verrouille pas.
+	CodeLocked = "LOCKED"
+	// CodeQuotaExceeded : 507, l'espace de l'utilisateur est plein. Un PUT
+	// qui tient dans le reste passe encore (constaté le 28/11/2026).
+	CodeQuotaExceeded = "QUOTA_EXCEEDED"
 )
 
 // HTTPError porte le détail d'une réponse HTTP en échec.
@@ -72,6 +82,10 @@ func (e *HTTPError) Code() string {
 		return CodeUnauthorized
 	case http.StatusForbidden:
 		return CodeForbidden
+	case http.StatusLocked:
+		return CodeLocked
+	case http.StatusInsufficientStorage:
+		return CodeQuotaExceeded
 	}
 	return CodeHTTP
 }

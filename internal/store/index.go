@@ -48,6 +48,15 @@ func (s *Store) RememberPermissions(current FolderKnown, notes []Known, folders 
 	for _, note := range notes {
 		if known, ok := s.known[note.Path]; ok {
 			known.Permissions = note.Permissions
+			// L'inventaire par recherche n'a pas d'ETag (le serveur le renvoie
+			// vide, constaté le 28/11/2026) : le listing du dossier, qui en a
+			// un, le complète. Sans lui, une suppression ou un déplacement
+			// hors connexion partait sans version de référence et revenait en
+			// conflit. Seule la version change : taille et date d'une note
+			// modifiée ici restent les valeurs locales.
+			if note.ETag != "" {
+				known.ETag = note.ETag
+			}
 		} else {
 			copy := note
 			s.known[note.Path] = &copy
@@ -95,12 +104,22 @@ func (s *Store) SetIndexWithPermissions(notes []Known, folders []FolderKnown) er
 		}
 	}
 
+	anciennes := s.known
 	s.known = make(map[string]*Known, len(notes))
 	for _, n := range notes {
 		if supprimeeOuDedans(supprimees, n.Path) {
 			continue
 		}
 		copie := n
+		// Un inventaire par recherche arrive sans ETag. La version connue
+		// jusque-là reste la référence : périmée, la vérification qui précède
+		// une suppression ou un déplacement le verra et ouvrira un conflit,
+		// ce qui arrivait de toute façon sans elle.
+		if copie.ETag == "" {
+			if avant, ok := anciennes[n.Path]; ok {
+				copie.ETag = avant.ETag
+			}
+		}
 		s.known[n.Path] = &copie
 	}
 

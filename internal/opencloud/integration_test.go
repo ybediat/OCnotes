@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -516,4 +517,42 @@ func premiers(rs []Resource) []string {
 		out = append(out, r.Path)
 	}
 	return out
+}
+
+// Le serveur n'annonce pas la classe 2 de WebDAV, mais un verrou posé par un
+// autre client y fait bien refuser l'écriture, le déplacement et la
+// suppression, en 423 (constaté le 28/11/2026). Le refus doit porter [LOCKED],
+// pas le [HTTP] générique qu'Android lisait « serveur injoignable ».
+func TestIntegrationNoteVerrouilleeParUnAutreClient(t *testing.T) {
+	space, ctx, sandbox := integrationSpace(t)
+	note := sandbox + "/verrouillee.md"
+	if _, err := space.WriteNew(ctx, note, []byte("avant")); err != nil {
+		t.Fatalf("WriteNew: %v", err)
+	}
+
+	corps := []byte(`<?xml version="1.0"?><d:lockinfo xmlns:d="DAV:"><d:lockscope><d:exclusive/></d:lockscope>` +
+		`<d:locktype><d:write/></d:locktype><d:owner>ocnotes-it</d:owner></d:lockinfo>`)
+	_, entetes, err := space.c.do(ctx, "LOCK", space.resourceURL(note, false), corps, map[string]string{
+		"Content-Type": "application/xml", "Timeout": "Second-120",
+	})
+	if err != nil {
+		t.Fatalf("LOCK refusé : %v", err)
+	}
+	jeton := entetes.Get("Lock-Token")
+	t.Cleanup(func() {
+		// Sans le verrou levé, le nettoyage du bac à sable échouerait.
+		_, _, _ = space.c.do(context.Background(), "UNLOCK", space.resourceURL(note, false), nil,
+			map[string]string{"Lock-Token": jeton})
+	})
+
+	if _, err := space.Write(ctx, note, []byte("après"), ""); err == nil || !strings.Contains(err.Error(), "["+CodeLocked+"]") {
+		t.Errorf("écriture sur une note verrouillée : %v, attendu [%s]", err, CodeLocked)
+	}
+	if err := space.Remove(ctx, note); err == nil || !strings.Contains(err.Error(), "["+CodeLocked+"]") {
+		t.Errorf("suppression d'une note verrouillée : %v, attendu [%s]", err, CodeLocked)
+	}
+	contenu, _, err := space.Read(ctx, note)
+	if err != nil || string(contenu) != "avant" {
+		t.Errorf("contenu après refus = %q (%v), attendu « avant »", contenu, err)
+	}
 }
