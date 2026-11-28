@@ -61,8 +61,8 @@
     <string name="err_conflit">This note was modified elsewhere in the meantime.</string>
     <string name="err_introuvable">Not found on the server. The note or folder may have been deleted from another device.</string>
     <string name="err_http">The server is currently unreachable.</string>
-    <string name="err_verrouillee">This note is currently locked by another application.</string>
-    <string name="err_espace_plein">Your space on the server is full.</string>
+    <string name="err_verrouillee">Another application is currently locking this item. Try again later.</string>
+    <string name="err_espace_plein">Your space on the server is full. Free up some room and sync will resume on its own.</string>
     <string name="err_hors_ligne">Server unreachable. Try again once the network is back.</string>
     <string name="err_inconnue">Operation failed.</string>
 

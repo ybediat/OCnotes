@@ -42,8 +42,8 @@
     <string name="err_conflit">Esta nota se ha modificado en otro dispositivo.</string>
     <string name="err_introuvable">No se encuentra en el servidor. Es posible que la nota o la carpeta se haya eliminado desde otro dispositivo.</string>
     <string name="err_http">El servidor no está disponible en este momento.</string>
-    <string name="err_verrouillee">Otra aplicación tiene bloqueada esta nota en este momento.</string>
-    <string name="err_espace_plein">Tu espacio en el servidor está lleno.</string>
+    <string name="err_verrouillee">Otra aplicación tiene bloqueado este elemento en este momento. Vuelva a intentarlo más tarde.</string>
+    <string name="err_espace_plein">Su espacio en el servidor está lleno. Libere espacio y la sincronización se reanudará por sí sola.</string>
     <string name="err_hors_ligne">Servidor inaccesible. Vuelva a intentarlo cuando se restablezca la conexión.</string>
     <string name="err_inconnue">No se puede realizar la operación.</string>
 

@@ -55,8 +55,8 @@
     <string name="err_conflit">Cette note a été modifiée ailleurs entre-temps.</string>
     <string name="err_introuvable">Introuvable sur le serveur. La note ou le dossier a peut-être été supprimé depuis un autre appareil.</string>
     <string name="err_http">Le serveur est injoignable pour le moment.</string>
-    <string name="err_verrouillee">Cette note est verrouillée par une autre application pour le moment.</string>
-    <string name="err_espace_plein">Votre espace sur le serveur est plein.</string>
+    <string name="err_verrouillee">Une autre application verrouille cet élément pour le moment. Réessayez plus tard.</string>
+    <string name="err_espace_plein">Votre espace sur le serveur est plein. Libérez de la place : la synchronisation reprendra d\'elle-même.</string>
     <string name="err_hors_ligne">Serveur injoignable. Réessayez une fois le réseau revenu.</string>
     <string name="err_inconnue">Opération impossible.</string>
 
