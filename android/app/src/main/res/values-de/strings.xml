@@ -413,6 +413,12 @@
     <string name="reglages_police_systeme">Systemschriftart</string>
 
     <string name="reglages_edition_titre">Bearbeitung</string>
+    <string name="reglages_garder_ecran_lecture_titre">Bildschirm beim Lesen eingeschaltet lassen</string>
+    <string name="reglages_garder_ecran_lecture_explication">Verhindert, dass sich der Bildschirm ausschaltet, während eine Notiz in der Vorschau angezeigt wird.</string>
+    <string name="reglages_garder_ecran_edition_titre">Bildschirm beim Bearbeiten eingeschaltet lassen</string>
+    <string name="reglages_garder_ecran_edition_explication">Verhindert, dass sich der Bildschirm ausschaltet, während eine Notiz bearbeitet wird.</string>
+    <string name="reglages_saisie_automatique_titre">Automatisches Ausfüllen im Editor</string>
+    <string name="reglages_saisie_automatique_explication">Erlaubt dem Autofill-Dienst des Telefons (Google, Passwortmanager), das Bearbeitungsfeld und damit den Text Ihrer Notizen zu lesen. Kein Einfluss auf die Tastaturvorschläge.</string>
 
     <string name="reglages_sync_titre">Synchronisation</string>
     <string name="reglages_en_attente">Ausstehende Operationen</string>

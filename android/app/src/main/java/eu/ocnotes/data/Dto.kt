@@ -120,6 +120,11 @@ data class FolderListingDto(
     val entries: List<FolderEntryDto> = emptyList(),
     /** Vrai quand le réseau manquait : la vue peut être incomplète. */
     val fromCache: Boolean = false,
+    /**
+     * Inventaire seulement : un sous-dossier n'a pas répondu. Ce qui manque
+     * n'est pas pour autant absent du serveur.
+     */
+    val incomplete: Boolean = false,
     val canCreateFile: Boolean = true,
     val canCreateFolder: Boolean = true,
 )

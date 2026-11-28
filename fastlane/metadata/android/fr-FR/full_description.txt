@@ -9,7 +9,10 @@ clients et conserver l’accès à vos fichiers sans dépendre d’OCnotes.
 <li>Créer, modifier, renommer, déplacer et organiser des notes Markdown.</li>
 <li>Conserver les notes uniquement sur l’appareil, sans compte ni serveur.</li>
 <li>Travailler hors connexion et synchroniser au retour du réseau.</li>
-<li>Prévisualiser le Markdown avec une barre de mise en forme.</li>
+<li>Prévisualiser le Markdown avec une barre de mise en forme, et cocher une tâche d’un toucher.</li>
+<li>Chercher dans le texte de toutes les notes, et dans la note ouverte.</li>
+<li>Épingler ses notes favorites dans le menu latéral, et parcourir une note par son plan.</li>
+<li>Sauvegarder les notes locales avec la sauvegarde Android chiffrée (Google ou Seedvault).</li>
 <li>Détecter les conflits ETag sans écraser les modifications distantes.</li>
 <li>Utiliser un App Token OpenCloud stocké dans Android.</li>
 </ul>

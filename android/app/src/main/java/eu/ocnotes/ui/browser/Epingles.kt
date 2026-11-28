@@ -1,6 +1,7 @@
 package eu.ocnotes.ui.browser
 
 import eu.ocnotes.data.FolderEntryDto
+import eu.ocnotes.data.FolderListingDto
 
 /*
  * Règles des notes épinglées, sans dépendance Android : comme [classer], elles
@@ -54,6 +55,19 @@ fun apresSuppression(
         epingle != chemin && !(estDossier && epingle.startsWith(prefixe))
     }
 }
+
+/**
+ * Vrai si l'inventaire peut servir à retirer des épingles : il ne doit pas
+ * pouvoir manquer de notes.
+ *
+ * Deux cas le peuvent : un inventaire de repli, servi sans réseau
+ * (`fromCache`), et un parcours qui a sauté un sous-dossier muet
+ * (`incomplete`). Un sous-dossier qui échoue durablement — partage cassé,
+ * erreur serveur répétée — aurait sinon fait perdre ses épingles après deux
+ * inventaires, la règle des deux absences ne couvrant que l'échec passager.
+ */
+fun inventairePeutElaguer(listing: FolderListingDto): Boolean =
+    !listing.fromCache && !listing.incomplete
 
 /**
  * Jeton remis au lancement d'une lecture d'inventaire : il dit **quand** la

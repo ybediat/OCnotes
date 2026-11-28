@@ -9,7 +9,10 @@ access to your files without relying on OCnotes.
 <li>Create, edit, rename, move, and organise Markdown notes and folders.</li>
 <li>Keep notes on the device only, without an account or server.</li>
 <li>Work offline and synchronise pending changes when the network returns.</li>
-<li>Use a native preview and formatting toolbar while editing Markdown.</li>
+<li>Use a native preview and formatting toolbar while editing Markdown, and tick a task with a tap.</li>
+<li>Search the text of all notes, and inside the open note.</li>
+<li>Pin favourite notes in the side menu, and browse a note through its outline.</li>
+<li>Back up local notes with encrypted Android backup (Google or Seedvault).</li>
 <li>Detect ETag conflicts before remote changes can be overwritten.</li>
 <li>Use an OpenCloud App Token stored in Android encrypted preferences.</li>
 </ul>

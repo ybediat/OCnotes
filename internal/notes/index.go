@@ -40,6 +40,12 @@ type Index struct {
 	// diagnostic : les deux chemins n'ont ni le même coût ni la même
 	// fraîcheur.
 	FromSearch bool
+
+	// Incomplete dit que le parcours a sauté au moins un sous-dossier qui n'a
+	// pas répondu. L'inventaire reste utilisable pour l'affichage, mais ce
+	// qui manque n'est pas absent du serveur : rien ne doit en être déduit,
+	// à commencer par le retrait d'une épingle.
+	Incomplete bool
 }
 
 // ListAll dresse l'inventaire de tout le dossier de notes.
@@ -174,6 +180,7 @@ func (l *Library) listAllViaWalk(ctx context.Context) (Index, error) {
 			if dir == "" {
 				return Index{}, err
 			}
+			index.Incomplete = true
 			continue
 		}
 		if dir == "" {
