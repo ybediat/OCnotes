@@ -463,6 +463,13 @@ func TestIntegrationRechercheFiltreEtTotal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SearchAll: %v", err)
 		}
+		// Un espace de test plus grand que la limite ne doit pas faire
+		// échouer le test : on redemande à la taille annoncée, comme
+		// l'inventaire le fait.
+		if res.Truncated && res.Total > 0 {
+			q.Limit = res.Total + 100
+			continue
+		}
 		vus := 0
 		for _, r := range res.Resources {
 			if attendus[r.Path] {
@@ -539,6 +546,11 @@ func TestIntegrationNoteVerrouilleeParUnAutreClient(t *testing.T) {
 		t.Fatalf("LOCK refusé : %v", err)
 	}
 	jeton := entetes.Get("Lock-Token")
+	if jeton == "" {
+		// Sans jeton, l'UNLOCK du nettoyage échouerait en silence, et la
+		// suppression du bac à sable avec lui.
+		t.Fatal("LOCK accepté sans en-tête Lock-Token")
+	}
 	t.Cleanup(func() {
 		// Sans le verrou levé, le nettoyage du bac à sable échouerait.
 		_, _, _ = space.c.do(context.Background(), "UNLOCK", space.resourceURL(note, false), nil,
@@ -547,6 +559,9 @@ func TestIntegrationNoteVerrouilleeParUnAutreClient(t *testing.T) {
 
 	if _, err := space.Write(ctx, note, []byte("après"), ""); err == nil || !strings.Contains(err.Error(), "["+CodeLocked+"]") {
 		t.Errorf("écriture sur une note verrouillée : %v, attendu [%s]", err, CodeLocked)
+	}
+	if err := space.Move(ctx, note, sandbox+"/deplacee.md"); err == nil || !strings.Contains(err.Error(), "["+CodeLocked+"]") {
+		t.Errorf("déplacement d'une note verrouillée : %v, attendu [%s]", err, CodeLocked)
 	}
 	if err := space.Remove(ctx, note); err == nil || !strings.Contains(err.Error(), "["+CodeLocked+"]") {
 		t.Errorf("suppression d'une note verrouillée : %v, attendu [%s]", err, CodeLocked)
