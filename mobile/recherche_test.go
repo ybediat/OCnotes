@@ -464,6 +464,23 @@ func TestDisconnectOublieLesTextesPrepares(t *testing.T) {
 	}
 }
 
+// Rattachement à un serveur sans adoption : les notes locales sont
+// supprimées, et leur texte gardé pour la recherche part avec elles.
+func TestAttachSansAdoptionOublieLesTextesPrepares(t *testing.T) {
+	budgetVide(t)
+	app, _ := prepareBranchement(t)
+	if res := cherche(t, app, "soir", ""); len(res.Results) != 1 {
+		t.Fatalf("avant : %+v", res)
+	}
+	if nbTextesGardes(app) == 0 {
+		t.Fatalf("avant : aucun texte gardé")
+	}
+	attache(t, app, false)
+	if nbTextesGardes(app) != 0 || tailleTextesPrepares.Load() != 0 || app.textesPrepares.taille != 0 {
+		t.Errorf("après rattachement : %d textes, total %d", nbTextesGardes(app), tailleTextesPrepares.Load())
+	}
+}
+
 // Deux lignes collées dans le champ : rien n'est trouvé, et surtout la passe
 // ne panique pas (elle tuait l'application).
 func TestSearchJSONRequeteSurDeuxLignes(t *testing.T) {

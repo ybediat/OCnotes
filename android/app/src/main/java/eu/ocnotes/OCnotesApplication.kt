@@ -368,9 +368,16 @@ class AppContainer(
      * déjà ouvert, sauf [sauf]. Appelé au changement de profil et quand
      * l'application passe en arrière-plan ou manque de mémoire.
      */
-    fun oublierTextesPrepares(sauf: String? = null) {
+    fun oublierTextesPrepares(sauf: String? = null, annulerRecherche: Boolean = false) {
         runtimes.forEach { (id, runtime) ->
-            if (id != sauf) runtime.repository.oublierTextesPrepares()
+            if (id != sauf) {
+                // Au changement de profil, la recherche du profil quitté peut
+                // encore tourner (son écran n'est pas encore détruit) : sans
+                // l'annuler d'abord, elle rangerait de nouveau ses textes après
+                // l'oubli, et le profil ouvert ne trouverait plus de place.
+                if (annulerRecherche) runtime.repository.cancelSearch()
+                runtime.repository.oublierTextesPrepares()
+            }
         }
     }
 
@@ -379,7 +386,7 @@ class AppContainer(
         // Le profil quitté n'a plus besoin du texte gardé pour sa recherche :
         // le budget est commun à tous les profils, autant le laisser à celui
         // qu'on ouvre.
-        oublierTextesPrepares(sauf = profile.id)
+        oublierTextesPrepares(sauf = profile.id, annulerRecherche = true)
         activeId = profile.id
         runtimeFor(profile.id).syncScheduler.setServerEnabled(profile.syncEnabled)
         generation += 1
