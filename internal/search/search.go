@@ -118,12 +118,86 @@ func replier(s string, avecOrigine bool) ([]byte, []int32) {
 	return plie, origine
 }
 
+// Prepare est le texte d'une note prêt à être fouillé : replié une fois pour
+// toutes, avec ce qu'il faut pour retrouver une occurrence dans l'original.
+//
+// Le préparer coûte l'essentiel d'une recherche (repli, repérage des liens) ;
+// le fouiller ensuite ne coûte qu'un parcours. La façade le garde donc d'une
+// frappe à l'autre, tant que la note ne change pas.
+//
+// La table d'origine complète (une position par octet replié) n'est pas
+// gardée : elle pèse quatre fois le texte. Seuls les débuts de ligne sont
+// retenus, et la ligne de la première occurrence est repliée à nouveau pour
+// en tirer l'extrait. Replier une ligne seule donne le même résultat que
+// replier le texte entier : le repli ne dépend pas des caractères voisins, et
+// une fin de ligne reste une fin de ligne.
+type Prepare struct {
+	texte string
+	plie  string
+	// lignesPlie[k] et lignesTexte[k] : début de la ligne k, en octets, dans
+	// le texte replié et dans l'original.
+	lignesPlie  []int32
+	lignesTexte []int32
+	// cachees : adresses de liens, en octets du texte replié.
+	cachees []plage
+}
+
+// Preparer replie text et repère ses adresses de liens.
+func Preparer(text string) *Prepare {
+	plie, origine := replier(text, true)
+	p := &Prepare{texte: text, plie: string(plie)}
+
+	// Débuts de ligne : un « \n » replié vient toujours d'un « \n » d'origine.
+	p.lignesPlie = append(p.lignesPlie, 0)
+	p.lignesTexte = append(p.lignesTexte, 0)
+	for i := 0; i < len(plie); i++ {
+		if plie[i] == '\n' {
+			p.lignesPlie = append(p.lignesPlie, int32(i+1))
+			p.lignesTexte = append(p.lignesTexte, origine[i]+1)
+		}
+	}
+
+	// Les plages d'adresses passent en positions repliées. origine croît avec
+	// l'indice : « origine[pos] dans [debut, fin) » équivaut à « pos dans
+	// [premier indice d'origine >= debut, premier indice d'origine >= fin) ».
+	for _, c := range adressesDeLiens(text) {
+		d := sort.Search(len(origine), func(i int) bool { return int(origine[i]) >= c.debut })
+		f := sort.Search(len(origine), func(i int) bool { return int(origine[i]) >= c.fin })
+		if d < f {
+			p.cachees = append(p.cachees, plage{d, f})
+		}
+	}
+	return p
+}
+
+// surcoutPrepare compte ce que Taille ne voit pas dans les champs : la
+// structure elle-même, les en-têtes de chaînes et de tranches.
+const surcoutPrepare = 128
+
+// Taille est l'empreinte mémoire du texte préparé, en octets : capacité
+// réservée des tranches comprise, pas seulement leur longueur, car c'est elle
+// qui reste allouée.
+func (p *Prepare) Taille() int {
+	return surcoutPrepare + len(p.texte) + len(p.plie) +
+		4*cap(p.lignesPlie) + 4*cap(p.lignesTexte) + 16*cap(p.cachees)
+}
+
 // Find compte les occurrences de query dans text et décrit la première.
 //
 // max borne la longueur de l'extrait, en caractères (120 si nul). Une requête
 // de moins de MinQueryLength caractères ne trouve rien. Un terme ne franchit
 // jamais une fin de ligne.
 func Find(text, query string, max int) (int, Match) {
+	// Requête trop courte : inutile de préparer le texte pour ne rien trouver.
+	if utf8.RuneCountInString(strings.TrimSpace(query)) < MinQueryLength {
+		return 0, Match{}
+	}
+	return Preparer(text).Find(query, max)
+}
+
+// Find cherche query dans le texte préparé : même contrat que la fonction
+// Find du paquet.
+func (p *Prepare) Find(query string, max int) (int, Match) {
 	if max <= 0 {
 		max = largeurParDefaut
 	}
@@ -135,22 +209,25 @@ func Find(text, query string, max int) (int, Match) {
 	if cible == "" {
 		return 0, Match{}
 	}
+	// Un terme ne franchit jamais une fin de ligne : une requête qui en
+	// contient une (deux lignes collées dans le champ) ne peut rien trouver.
+	// Sans cette garde, l'extrait cherchait la fin du terme au-delà de la
+	// ligne repliée, et la passe paniquait, ce qui tuait l'application.
+	if strings.IndexByte(cible, '\n') >= 0 {
+		return 0, Match{}
+	}
 
-	plie, origine := replier(text, true)
-	texte := string(plie)
 	// Les adresses des liens ne se voient pas dans la note rendue : un terme
 	// qui n'y apparaît que dans « (https://…) » ne la fait pas trouver.
-	cachees := adressesDeLiens(text)
-
 	premier, count := -1, 0
 	for depuis := 0; ; {
-		i := strings.Index(texte[depuis:], cible)
+		i := strings.Index(p.plie[depuis:], cible)
 		if i < 0 {
 			break
 		}
 		pos := depuis + i
 		depuis = pos + len(cible)
-		if dansUneAdresse(cachees, int(origine[pos])) {
+		if dansUneAdresse(p.cachees, pos) {
 			continue
 		}
 		if premier < 0 {
@@ -162,11 +239,23 @@ func Find(text, query string, max int) (int, Match) {
 		return 0, Match{}
 	}
 
+	// La ligne de la première occurrence, repliée à nouveau avec sa table
+	// d'origine : de quoi situer le terme dans l'original.
+	k := sort.Search(len(p.lignesPlie), func(i int) bool { return int(p.lignesPlie[i]) > premier }) - 1
+	debutTexte := int(p.lignesTexte[k])
+	finTexte := len(p.texte)
+	if n := strings.IndexByte(p.texte[debutTexte:], '\n'); n >= 0 {
+		finTexte = debutTexte + n
+	}
+	_, origine := replier(p.texte[debutTexte:finTexte], true)
+	relatif := premier - int(p.lignesPlie[k])
+
 	// Bornes du terme dans l'original. La fin couvre le dernier caractère et
 	// les accents décomposés qui le suivent : sans eux, le gras s'arrêterait
 	// entre une lettre et son accent.
-	debut := int(origine[premier])
-	fin := int(origine[premier+len(cible)-1])
+	text := p.texte
+	debut := debutTexte + int(origine[relatif])
+	fin := debutTexte + int(origine[relatif+len(cible)-1])
 	_, taille := utf8.DecodeRuneInString(text[fin:])
 	fin += taille
 	for fin < len(text) {

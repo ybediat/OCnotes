@@ -261,4 +261,19 @@ class RechercheNoteTest {
         assertEquals(null, surlignage.marques(0))
         assertEquals(null, surlignage.marques(1))
     }
+
+    /**
+     * La table des lettres latines accentuées rend le même repli que
+     * [replie], caractère par caractère, et en texte suivi d'un accent
+     * décomposé.
+     */
+    @Test
+    fun `table latine identique au repli`() {
+        for (code in 0x80 until 0x180) {
+            val c = String(Character.toChars(code))
+            assertEquals("U+%04X".format(code), replie(c), replieAvecPositions(c).texte)
+            val suivi = "a" + c + "e\u0301"
+            assertEquals("U+%04X suivi".format(code), replie(suivi), replieAvecPositions(suivi).texte)
+        }
+    }
 }

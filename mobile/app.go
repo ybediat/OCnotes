@@ -105,6 +105,10 @@ type App struct {
 	// l'a rendue inutile, et s'arrête.
 	rechercheGen atomic.Uint64
 
+	// textesPrepares garde d'une recherche à l'autre le texte replié des
+	// notes (voir recherche.go) : une frappe ne relit que ce qui a changé.
+	textesPrepares cacheTextes
+
 	// apresNoteFouillee, nul hors des tests, est appelé après chaque note
 	// fouillée : de quoi lancer une seconde recherche au milieu de la première.
 	apresNoteFouillee func()
@@ -757,6 +761,10 @@ func (a *App) Disconnect() error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Le texte des notes gardé pour la recherche part avec le cache. La
+	// recherche en cours est annulée d'abord : elle ne range plus rien.
+	a.CancelSearch()
+	a.OublierTextesPrepares()
 	if err := a.cache.Clear(); err != nil {
 		return err
 	}
@@ -915,6 +923,10 @@ func (a *App) AttachJSON(requestJSON string) (string, error) {
 		}
 		result.Adopted = notesLocales
 	} else {
+		// Le texte des notes gardé pour la recherche part avec le cache. La
+		// recherche en cours est annulée d'abord : elle ne range plus rien.
+		a.CancelSearch()
+		a.OublierTextesPrepares()
 		if err := a.cache.Clear(); err != nil {
 			return "", err
 		}

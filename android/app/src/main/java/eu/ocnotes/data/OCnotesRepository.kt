@@ -720,6 +720,17 @@ class OCnotesRepository(
         goApp?.cancelSearch()
     }
 
+    /**
+     * Rend la mémoire que le cœur garde pour accélérer la recherche dans le
+     * texte (jusqu'à 32 Mo, tous profils confondus). La recherche suivante
+     * relit les notes, comme à froid. Un simple vidage de table, appelable
+     * depuis le thread principal ; rien à faire si le cœur n'est pas ouvert,
+     * et surtout pas l'ouvrir pour cela.
+     */
+    fun oublierTextesPrepares() {
+        goApp?.oublierTextesPrepares()
+    }
+
     /** Longueur de requête à partir de laquelle [search] fouille le texte. */
     fun searchMinLength(): Int = Mobile.searchMinLength().toInt()
 

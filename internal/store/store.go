@@ -744,6 +744,61 @@ func (s *Store) Peek(notePath string) ([]byte, bool) {
 	return content, true
 }
 
+// VersionContenu permet de savoir si le contenu en cache d'une note a
+// changé : deux valeurs égales désignent le même contenu. FichierContenu dit
+// où le lire.
+//
+// Elle est comparable avec ==. gen ne suffit pas seul : il vaut zéro pour
+// toutes les entrées relues au démarrage. Le nom du double, la taille, la
+// date et l'encodage retenu le complètent.
+type VersionContenu struct {
+	Encoding    string
+	EncodedHash string
+	cache       string
+	size        int64
+	localMod    time.Time
+	gen         uint64
+	epoch       uint64
+}
+
+// Taille est l'empreinte mémoire approximative de la version, en octets.
+func (v VersionContenu) Taille() int {
+	return 96 + len(v.Encoding) + len(v.EncodedHash) + len(v.cache)
+}
+
+// VersionsContenus rend, sous un seul verrou, la version de chaque note dont
+// le contenu est en cache.
+//
+// La recherche dans le texte s'en sert pour ne relire que les notes qui ont
+// changé. Prendre le verrou une fois par passe, et non une fois par note,
+// évite aussi qu'elle attende derrière chaque écriture de l'index quand une
+// synchronisation enchaîne les enregistrements. Le chemin du fichier n'est
+// pas construit ici, sous le verrou, pour chaque note de la bibliothèque :
+// FichierContenu le fait hors verrou, pour les seules notes à relire.
+func (s *Store) VersionsContenus() map[string]VersionContenu {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]VersionContenu, len(s.entries))
+	for chemin, e := range s.entries {
+		out[chemin] = VersionContenu{
+			Encoding:    e.Encoding,
+			EncodedHash: e.EncodedHash,
+			cache:       e.Cache,
+			size:        e.Size,
+			localMod:    e.LocalMod,
+			gen:         e.gen,
+			epoch:       s.epoch,
+		}
+	}
+	return out
+}
+
+// FichierContenu rend le chemin du fichier qui tient le contenu de la version
+// v. Sans verrou : le dossier du cache ne change pas de la vie du Store.
+func (s *Store) FichierContenu(v VersionContenu) string {
+	return s.blobPath(v.cache)
+}
+
 // Get renvoie le contenu en cache d'une note.
 func (s *Store) Get(notePath string) ([]byte, Entry, bool) {
 	content, entry, _, ok := s.getObserved(notePath)
