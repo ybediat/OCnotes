@@ -486,7 +486,7 @@ class BrowserViewModel(
                 // Une note a pu changer (retour de l'éditeur, synchro) : la
                 // recherche dans le texte se refait, sans effacer l'ancienne
                 // réponse, qui porte sur la même requête, d'ici là.
-                lancerRechercheTexte(delai = 0, effacer = false)
+                lancerRechercheTexte(delai = 0)
                 // Après le dossier, jamais avant : la rubrique du tiroir se
                 // remplit quand l'inventaire arrive, la liste n'attend pas.
                 chargerInventaireSiBesoin()
@@ -680,11 +680,11 @@ class BrowserViewModel(
 
     /**
      * La frappe filtre les noms tout de suite ; la recherche dans le texte
-     * attend 300 ms de calme, et chaque frappe annule celle qui attendait.
+     * attend 150 ms de calme, et chaque frappe annule celle qui attendait.
      */
     fun chercher(texte: String) {
         _uiState.update { it.copy(recherche = texte) }
-        lancerRechercheTexte(delai = DELAI_FRAPPE_MS, effacer = true)
+        lancerRechercheTexte(delai = DELAI_FRAPPE_MS)
     }
 
     /** Ouvre une note trouvée par son texte : comme un appui sur sa ligne. */
@@ -702,16 +702,19 @@ class BrowserViewModel(
      * Lance la recherche dans le texte pour la requête et la portée affichées.
      *
      * La portée suit le mode : toute la bibliothèque en liste plate, le
-     * dossier affiché et ses sous-dossiers en arborescence. [effacer] retire
-     * la réponse précédente tout de suite — vrai à la frappe, où elle
-     * porterait sur une autre requête.
+     * dossier affiché et ses sous-dossiers en arborescence.
+     *
+     * La réponse précédente reste affichée jusqu'à la suivante, même à la
+     * frappe : la vider à chaque touche faisait disparaître puis réapparaître
+     * la section « Dans le texte », ce qui se lisait comme une recherche qui
+     * peine. La roue de « en cours » dit qu'elle va changer.
      *
      * Une réponse n'est retenue que si la requête et la portée sont encore
      * celles de l'écran : Go peut répondre après une frappe ou un changement
      * de dossier, et son compteur de génération n'annule que les passes qu'il
      * voit se chevaucher.
      */
-    private fun lancerRechercheTexte(delai: Long, effacer: Boolean) {
+    private fun lancerRechercheTexte(delai: Long) {
         arreterRechercheTexte()
         val etat = _uiState.value
         val requete = etat.recherche
@@ -722,7 +725,7 @@ class BrowserViewModel(
         }
         val portee = etat.porteeRecherche
         _uiState.update {
-            it.copy(rechercheTexteEnCours = true, rechercheTexte = if (effacer) null else it.rechercheTexte)
+            it.copy(rechercheTexteEnCours = true)
         }
         rechercheTexteJob = viewModelScope.launch {
             delay(delai)
@@ -1106,8 +1109,12 @@ class BrowserViewModel(
     }
 
     companion object {
-        /** Calme attendu après la dernière frappe avant de fouiller le texte. */
-        private const val DELAI_FRAPPE_MS = 300L
+        /**
+         * Calme attendu après la dernière frappe avant de fouiller le texte.
+         * 150 ms depuis que le cœur garde le texte replié des notes : une
+         * passe ne coûte plus qu'un parcours, l'attente était le plus long.
+         */
+        private const val DELAI_FRAPPE_MS = 150L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {

@@ -744,6 +744,49 @@ func (s *Store) Peek(notePath string) ([]byte, bool) {
 	return content, true
 }
 
+// VersionContenu dit où lire le contenu en cache d'une note et permet de
+// savoir s'il a changé : deux valeurs égales désignent le même contenu.
+//
+// Elle est comparable avec ==. gen ne suffit pas seul : il vaut zéro pour
+// toutes les entrées relues au démarrage. Le nom du double, la taille, la
+// date et l'encodage retenu le complètent.
+type VersionContenu struct {
+	Blob        string
+	Encoding    string
+	EncodedHash string
+	cache       string
+	size        int64
+	localMod    time.Time
+	gen         uint64
+	epoch       uint64
+}
+
+// VersionsContenus rend, sous un seul verrou, la version de chaque note dont
+// le contenu est en cache.
+//
+// La recherche dans le texte s'en sert pour ne relire que les notes qui ont
+// changé. Prendre le verrou une fois par passe, et non une fois par note,
+// évite aussi qu'elle attende derrière chaque écriture de l'index quand une
+// synchronisation enchaîne les enregistrements.
+func (s *Store) VersionsContenus() map[string]VersionContenu {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]VersionContenu, len(s.entries))
+	for chemin, e := range s.entries {
+		out[chemin] = VersionContenu{
+			Blob:        s.blobPath(e.Cache),
+			Encoding:    e.Encoding,
+			EncodedHash: e.EncodedHash,
+			cache:       e.Cache,
+			size:        e.Size,
+			localMod:    e.LocalMod,
+			gen:         e.gen,
+			epoch:       s.epoch,
+		}
+	}
+	return out
+}
+
 // Get renvoie le contenu en cache d'une note.
 func (s *Store) Get(notePath string) ([]byte, Entry, bool) {
 	content, entry, _, ok := s.getObserved(notePath)

@@ -53,6 +53,17 @@ internal class TexteReplie(
     }
 }
 
+/** Fin (exclue) des blocs Latin-1 et Latin étendu A, ceux du français et des langues voisines. */
+private const val FIN_TABLE_LATIN = 0x180
+
+/**
+ * Repli de chaque caractère de U+0080 à U+017F, calculé par [replie] lui-même :
+ * la table ne peut donc pas s'en écarter.
+ */
+private val TABLE_LATIN: Array<String> by lazy {
+    Array(FIN_TABLE_LATIN) { code -> if (code < 0x80) "" else replie(String(Character.toChars(code))) }
+}
+
 /**
  * Replie [texte] comme [replie], caractère d'origine par caractère d'origine.
  *
@@ -85,6 +96,11 @@ internal fun replieAvecPositions(texte: CharSequence): TexteReplie {
                     else -> code.toChar()
                 },
             )
+        } else if (code < FIN_TABLE_LATIN) {
+            // Lettres accentuées courantes (é, à, ç, œ…) : lues dans une table
+            // calculée une fois. Passer chacune par `Normalizer` coûtait 19
+            // fois plus qu'un caractère ASCII.
+            sortie.append(TABLE_LATIN[code])
         } else {
             sortie.append(replie(String(Character.toChars(code))))
         }

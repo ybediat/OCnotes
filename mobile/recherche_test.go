@@ -303,3 +303,69 @@ func TestSearchJSONTriNormalise(t *testing.T) {
 		t.Errorf("ordre = %v", noms)
 	}
 }
+
+// Le texte gardé d'une passe à l'autre suit les modifications : une note
+// réécrite, renommée ou supprimée ne laisse pas de résultat périmé.
+func TestSearchJSONTexteGardeSuitLesModifications(t *testing.T) {
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "", "Carnet", "lorem ipsum")
+	creeNote(t, app, "", "Autre", "lorem")
+
+	if res := cherche(t, app, "ipsum", ""); len(res.Results) != 1 {
+		t.Fatalf("avant : %+v", res)
+	}
+
+	// Réécrite : l'ancien texte ne doit plus être trouvé, le nouveau si.
+	if err := app.WriteNote("Carnet.md", "dolor sit amet"); err != nil {
+		t.Fatal(err)
+	}
+	if res := cherche(t, app, "ipsum", ""); len(res.Results) != 0 {
+		t.Errorf("après réécriture, ipsum : %+v", res)
+	}
+	if res := cherche(t, app, "dolor", ""); len(res.Results) != 1 {
+		t.Errorf("après réécriture, dolor : %+v", res)
+	}
+
+	// Renommée : trouvée sous son nouveau chemin seulement.
+	if _, err := app.Rename("Carnet.md", "Journal.md"); err != nil {
+		t.Fatal(err)
+	}
+	if res := cherche(t, app, "dolor", ""); len(res.Results) != 1 || res.Results[0].Path != "Journal.md" {
+		t.Errorf("après renommage : %+v", res)
+	}
+
+	// Supprimée : plus trouvée, et son texte n'est plus gardé.
+	if err := app.Delete("Journal.md"); err != nil {
+		t.Fatal(err)
+	}
+	if res := cherche(t, app, "dolor", ""); len(res.Results) != 0 {
+		t.Errorf("après suppression : %+v", res)
+	}
+	app.textesPrepares.mu.Lock()
+	_, garde := app.textesPrepares.textes["Journal.md"]
+	app.textesPrepares.mu.Unlock()
+	if garde {
+		t.Error("le texte d'une note supprimée est encore gardé")
+	}
+}
+
+// Au-delà du budget, une note n'est plus gardée, mais elle est encore
+// fouillée et trouvée.
+func TestSearchJSONAuDelaDuBudget(t *testing.T) {
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "", "Petite", "lorem")
+	// Le budget est déjà presque plein : la note suivante n'y tient pas.
+	app.textesPrepares.taille = budgetTextesPrepares - 10
+	creeNote(t, app, "", "Grande", strings.Repeat("lorem ipsum ", 100))
+	for i := 0; i < 2; i++ {
+		if res := cherche(t, app, "lorem", ""); len(res.Results) != 2 {
+			t.Fatalf("passe %d : %+v", i, res)
+		}
+	}
+	app.textesPrepares.mu.Lock()
+	n := len(app.textesPrepares.textes)
+	app.textesPrepares.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d textes gardés malgré le budget plein", n)
+	}
+}
