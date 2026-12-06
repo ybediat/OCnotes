@@ -1,6 +1,7 @@
 package eu.ocnotes
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ContentResolver
 import android.content.Context
 import android.util.Log
@@ -362,8 +363,23 @@ class AppContainer(
         accountLocks.remove(id)
     }
 
+    /**
+     * Rend la mémoire gardée pour la recherche dans le texte par chaque profil
+     * déjà ouvert, sauf [sauf]. Appelé au changement de profil et quand
+     * l'application passe en arrière-plan ou manque de mémoire.
+     */
+    fun oublierTextesPrepares(sauf: String? = null) {
+        runtimes.forEach { (id, runtime) ->
+            if (id != sauf) runtime.repository.oublierTextesPrepares()
+        }
+    }
+
     /** Fait du profil celui de l'interface. Appelé sous [switchMutex]. */
     private fun afficher(profile: AccountProfile) {
+        // Le profil quitté n'a plus besoin du texte gardé pour sa recherche :
+        // le budget est commun à tous les profils, autant le laisser à celui
+        // qu'on ouvre.
+        oublierTextesPrepares(sauf = profile.id)
         activeId = profile.id
         runtimeFor(profile.id).syncScheduler.setServerEnabled(profile.syncEnabled)
         generation += 1
@@ -456,6 +472,19 @@ class OCnotesApplication : Application() {
         // regarder ses notes, donc celui où il faut avoir poussé les
         // modifications faites hors connexion.
         ProcessLifecycleOwner.get().lifecycle.addObserver(ForegroundSyncObserver(container))
+    }
+
+    /**
+     * Interface cachée (passage en arrière-plan) ou mémoire basse : le texte
+     * gardé pour accélérer la recherche est rendu. Android tue d'abord les
+     * processus en arrière-plan les plus gros ; le garder ne vaut pas ce risque,
+     * et le reconstruire ne coûte qu'une recherche à froid.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            container.oublierTextesPrepares()
+        }
     }
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"unicode/utf16"
@@ -349,23 +350,202 @@ func TestSearchJSONTexteGardeSuitLesModifications(t *testing.T) {
 	}
 }
 
+// budgetVide part d'un budget de textes gardés vide, quelles que soient les
+// applications laissées par les tests précédents, et le rend à la fin.
+func budgetVide(t *testing.T) {
+	t.Helper()
+	avant := tailleTextesPrepares.Swap(0)
+	t.Cleanup(func() { tailleTextesPrepares.Store(avant) })
+}
+
+// nbTextesGardes compte les textes gardés par une application.
+func nbTextesGardes(app *App) int {
+	app.textesPrepares.mu.Lock()
+	defer app.textesPrepares.mu.Unlock()
+	return len(app.textesPrepares.textes)
+}
+
 // Au-delà du budget, une note n'est plus gardée, mais elle est encore
 // fouillée et trouvée.
 func TestSearchJSONAuDelaDuBudget(t *testing.T) {
+	budgetVide(t)
 	app, _ := prepareLocal(t)
 	creeNote(t, app, "", "Petite", "lorem")
-	// Le budget est déjà presque plein : la note suivante n'y tient pas.
-	app.textesPrepares.taille = budgetTextesPrepares - 10
 	creeNote(t, app, "", "Grande", strings.Repeat("lorem ipsum ", 100))
+	// Le budget est déjà presque plein : aucune note n'y tient.
+	tailleTextesPrepares.Store(budgetTextesPrepares - 10)
 	for i := 0; i < 2; i++ {
 		if res := cherche(t, app, "lorem", ""); len(res.Results) != 2 {
 			t.Fatalf("passe %d : %+v", i, res)
 		}
 	}
-	app.textesPrepares.mu.Lock()
-	n := len(app.textesPrepares.textes)
-	app.textesPrepares.mu.Unlock()
-	if n != 0 {
+	if n := nbTextesGardes(app); n != 0 {
 		t.Errorf("%d textes gardés malgré le budget plein", n)
+	}
+}
+
+// Le budget est commun à tous les profils : chacun a son cœur Go, et un
+// budget par cœur se cumulait.
+func TestTextesPreparesBudgetCommunAuxProfils(t *testing.T) {
+	budgetVide(t)
+	a, _ := prepareLocal(t)
+	b, _ := prepareLocal(t)
+	creeNote(t, a, "", "A", "lorem")
+	creeNote(t, b, "", "B", "lorem")
+	cherche(t, a, "lorem", "")
+	partA := tailleTextesPrepares.Load()
+	if partA <= 0 || partA != a.textesPrepares.taille {
+		t.Fatalf("part de A : %d, total %d", a.textesPrepares.taille, partA)
+	}
+	// Le reste du budget est pris : B ne garde rien, A garde le sien.
+	tailleTextesPrepares.Store(budgetTextesPrepares - 10)
+	if res := cherche(t, b, "lorem", ""); len(res.Results) != 1 {
+		t.Fatalf("B : %+v", res)
+	}
+	if nbTextesGardes(b) != 0 || nbTextesGardes(a) != 1 {
+		t.Errorf("gardés : A %d, B %d", nbTextesGardes(a), nbTextesGardes(b))
+	}
+}
+
+// Budget plein : les textes dont la passe ne s'est pas servie (hors de la
+// portée) laissent leur place à ceux de la portée cherchée.
+func TestTextesPreparesEvinceHorsPortee(t *testing.T) {
+	budgetVide(t)
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "Ancien", "Vieux", "lorem")
+	creeNote(t, app, "Courant", "Neuf", "lorem")
+	cherche(t, app, "lorem", "Ancien")
+	if nbTextesGardes(app) != 1 {
+		t.Fatalf("après Ancien : %d", nbTextesGardes(app))
+	}
+	// Le budget est plein, texte d'Ancien compris : Courant ne tient qu'en
+	// évinçant Ancien, de même taille.
+	tailleTextesPrepares.Store(budgetTextesPrepares - 1)
+	cherche(t, app, "lorem", "Courant")
+	app.textesPrepares.mu.Lock()
+	_, vieux := app.textesPrepares.textes["Ancien/Vieux.md"]
+	_, neuf := app.textesPrepares.textes["Courant/Neuf.md"]
+	app.textesPrepares.mu.Unlock()
+	if vieux || !neuf {
+		t.Errorf("gardés : Ancien %v, Courant %v", vieux, neuf)
+	}
+}
+
+// OublierTextesPrepares rend toute la mémoire, et la recherche suivante
+// trouve encore tout.
+func TestOublierTextesPrepares(t *testing.T) {
+	budgetVide(t)
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "", "Carnet", "lorem")
+	cherche(t, app, "lorem", "")
+	app.OublierTextesPrepares()
+	if nbTextesGardes(app) != 0 || tailleTextesPrepares.Load() != 0 || app.textesPrepares.taille != 0 {
+		t.Fatalf("après oubli : %d textes, total %d", nbTextesGardes(app), tailleTextesPrepares.Load())
+	}
+	if res := cherche(t, app, "lorem", ""); len(res.Results) != 1 {
+		t.Errorf("après oubli : %+v", res)
+	}
+}
+
+// La déconnexion vide le cache : le texte gardé pour la recherche part avec.
+func TestDisconnectOublieLesTextesPrepares(t *testing.T) {
+	budgetVide(t)
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "", "Carnet", "lorem secret")
+	cherche(t, app, "secret", "")
+	if nbTextesGardes(app) != 1 {
+		t.Fatalf("avant : %d", nbTextesGardes(app))
+	}
+	if err := app.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if nbTextesGardes(app) != 0 || tailleTextesPrepares.Load() != 0 {
+		t.Errorf("après déconnexion : %d textes, total %d", nbTextesGardes(app), tailleTextesPrepares.Load())
+	}
+}
+
+// Deux lignes collées dans le champ : rien n'est trouvé, et surtout la passe
+// ne panique pas (elle tuait l'application).
+func TestSearchJSONRequeteSurDeuxLignes(t *testing.T) {
+	app, _ := prepareLocal(t)
+	creeNote(t, app, "", "Carnet", "lorem\nipsum")
+	if res := cherche(t, app, "lorem\nipsum", ""); len(res.Results) != 0 {
+		t.Errorf("réponse : %+v", res)
+	}
+	if res := cherche(t, app, "lorem", ""); len(res.Results) != 1 {
+		t.Errorf("lorem : %+v", res)
+	}
+}
+
+// Recherches en boucle pendant des écritures, renommages et suppressions :
+// à lancer avec -race. Une fois au calme, la réponse reflète exactement
+// l'état final, et aucun texte d'une note disparue n'est gardé.
+func TestSearchJSONPendantDesEcritures(t *testing.T) {
+	budgetVide(t)
+	app, _ := prepareLocal(t)
+	const nb = 40
+	for i := 0; i < nb; i++ {
+		creeNote(t, app, "", fmt.Sprintf("N%02d", i), "lorem ipsum")
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for g := 0; g < 3; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_, _ = app.SearchJSON("ipsum", "")
+				_, _ = app.SearchJSON("dolor", "")
+			}
+		}()
+	}
+	// Une note sur trois finit par « dolor été », les autres par « lorem ».
+	for k := 0; k < 5*nb; k++ {
+		chemin := fmt.Sprintf("N%02d.md", k%nb)
+		texte := "lorem ipsum"
+		if k%3 == 0 {
+			texte = "dolor été"
+		}
+		if err := app.WriteNote(chemin, texte); err != nil {
+			t.Fatal(err)
+		}
+		if k%17 == 0 {
+			autre := fmt.Sprintf("R%02d.md", k%nb)
+			if _, err := app.Rename(chemin, autre); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := app.Rename(autre, chemin); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := app.Delete("N05.md"); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	wg.Wait()
+
+	attendu := 0
+	for i := 0; i < nb; i++ {
+		if i != 5 && (4*nb+i)%3 == 0 {
+			attendu++
+		}
+	}
+	// « ETE » : la casse et les accents repliés passent aussi par le cache.
+	for _, q := range []string{"dolor", "ETE"} {
+		if res := cherche(t, app, q, ""); len(res.Results) != attendu {
+			t.Errorf("%s : %d résultats, attendu %d", q, len(res.Results), attendu)
+		}
+	}
+	app.textesPrepares.mu.Lock()
+	_, fantome := app.textesPrepares.textes["N05.md"]
+	app.textesPrepares.mu.Unlock()
+	if fantome || nbTextesGardes(app) != nb-1 {
+		t.Errorf("textes gardés : %d, note supprimée gardée : %v", nbTextesGardes(app), fantome)
 	}
 }

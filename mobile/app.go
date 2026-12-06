@@ -761,6 +761,10 @@ func (a *App) Disconnect() error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Le texte des notes gardé pour la recherche part avec le cache. La
+	// recherche en cours est annulée d'abord : elle ne range plus rien.
+	a.CancelSearch()
+	a.OublierTextesPrepares()
 	if err := a.cache.Clear(); err != nil {
 		return err
 	}
@@ -919,6 +923,10 @@ func (a *App) AttachJSON(requestJSON string) (string, error) {
 		}
 		result.Adopted = notesLocales
 	} else {
+		// Le texte des notes gardé pour la recherche part avec le cache. La
+		// recherche en cours est annulée d'abord : elle ne range plus rien.
+		a.CancelSearch()
+		a.OublierTextesPrepares()
 		if err := a.cache.Clear(); err != nil {
 			return "", err
 		}

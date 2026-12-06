@@ -102,3 +102,19 @@ func TestPrepareReutilisable(t *testing.T) {
 		t.Errorf("ete à nouveau : %d", n)
 	}
 }
+
+// Une requête sur deux lignes ne trouve rien, sans paniquer : un terme ne
+// franchit jamais une fin de ligne.
+func TestPrepareRequeteSurDeuxLignes(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("panique : %v", r)
+		}
+	}()
+	if n, _ := Preparer("xxab\ncdyy").Find("ab\ncd", 0); n != 0 {
+		t.Errorf("Prepare : %d", n)
+	}
+	if n, _ := Find("xxab\ncdyy", "ab\ncd", 0); n != 0 {
+		t.Errorf("Find : %d", n)
+	}
+}

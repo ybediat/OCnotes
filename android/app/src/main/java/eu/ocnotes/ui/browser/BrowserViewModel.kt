@@ -57,12 +57,13 @@ data class BrowserUiState(
     /** Filtre sur les noms affichés : ce dossier, ou toute la bibliothèque. */
     val recherche: String = "",
     /**
-     * Réponse de Go à la recherche dans le texte, pour [recherche] et la
-     * portée affichée ; nulle tant qu'elle n'est pas arrivée, et effacée à
-     * chaque frappe : une réponse d'une requête précédente ne s'affiche jamais.
+     * Dernière réponse de Go à la recherche dans le texte, pour la portée
+     * affichée ; nulle tant qu'aucune n'est arrivée. Elle reste pendant la
+     * frappe, le temps que la suivante arrive : elle peut donc porter sur une
+     * requête précédente (voir [rechercheTexteAJour]).
      */
     val rechercheTexte: RechercheTexteDto? = null,
-    /** Une recherche dans le texte est attendue (300 ms de calme) ou en cours. */
+    /** Une recherche dans le texte est attendue (150 ms de calme) ou en cours. */
     val rechercheTexteEnCours: Boolean = false,
     /** Arborescence ou liste plate. */
     val mode: ModeAffichage = ModeAffichage.DEFAUT,
@@ -201,8 +202,19 @@ data class BrowserUiState(
      * texte ».
      */
     val repartition: RepartitionRecherche by lazy {
-        repartirRecherche(entreesAffichees, rechercheTexte?.results.orEmpty())
+        val repartition = repartirRecherche(entreesAffichees, rechercheTexte?.results.orEmpty())
+        // Une réponse à une requête précédente ne prête pas son extrait aux
+        // lignes trouvées par leur nom : le gras y tomberait sur l'ancien
+        // terme. Ses lignes « Dans le texte » restent, estompées par l'écran.
+        if (rechercheTexteAJour) repartition else repartition.copy(extraits = emptyMap())
     }
+
+    /**
+     * Vrai si [rechercheTexte] répond à la requête affichée. Faux pendant la
+     * frappe, tant que la réponse à la nouvelle requête n'est pas arrivée.
+     */
+    val rechercheTexteAJour: Boolean
+        get() = rechercheTexte == null || rechercheTexte.query == recherche
 
     /**
      * Le dossier a du contenu, mais la recherche n'en retient rien : ni par

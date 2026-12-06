@@ -127,7 +127,7 @@ func (a *App) SearchJSON(query, dir string) (string, error) {
 				if i >= len(chemins) || perimee() {
 					return
 				}
-				p, lue := a.textePrepare(chemins[i], versions)
+				p, lue := a.textePrepare(chemins[i], versions, gen)
 				if lue {
 					count, m := p.Find(query, largeurExtrait)
 					fouilles[i] = fouille{lue: true, count: count, m: m}
@@ -216,17 +216,17 @@ func (a *App) CancelSearch() { a.rechercheGen.Add(1) }
 // précédente si la note n'a pas changé, sinon relu, décodé et replié. lue est
 // faux si la note n'a pas pu être lue : absente du cache, ou encodage que
 // ReadNote refuserait.
-func (a *App) textePrepare(notePath string, versions map[string]store.VersionContenu) (*search.Prepare, bool) {
+func (a *App) textePrepare(notePath string, versions map[string]store.VersionContenu, passe uint64) (*search.Prepare, bool) {
 	v, ok := versions[notePath]
 	if !ok {
 		return nil, false
 	}
-	if p, ok := a.textesPrepares.lire(notePath, v); ok {
+	if p, ok := a.textesPrepares.lire(notePath, v, passe); ok {
 		return p, true
 	}
 	// Lecture hors de tout verrou : une note supprimée entre-temps rend un
 	// fichier absent, traité comme une note absente.
-	content, err := os.ReadFile(v.Blob)
+	content, err := os.ReadFile(a.cache.FichierContenu(v))
 	if err != nil {
 		return nil, false
 	}
@@ -259,55 +259,121 @@ func (a *App) textePrepare(notePath string, versions map[string]store.VersionCon
 	// search.Find borne l'extrait à largeurExtrait caractères.
 
 	p := search.Preparer(text)
-	a.textesPrepares.garder(notePath, v, p)
+	// Une passe déjà périmée ne garde rien : une déconnexion annule la
+	// recherche avant de vider le cache, et ce texte ne doit pas lui survivre.
+	a.textesPrepares.garder(notePath, v, p, passe, func() bool { return a.rechercheGen.Load() != passe })
 	return p, true
 }
 
 // budgetTextesPrepares borne la mémoire des textes gardés entre deux
-// recherches, en octets (texte d'origine et texte replié comptés). Au-delà,
-// une note est encore fouillée, mais préparée à chaque passe.
+// recherches, en octets, pour tout le processus. Chaque profil ouvert a son
+// propre cœur Go, gardé jusqu'à la fin du processus : un budget par profil se
+// cumulait d'un profil à l'autre. Au-delà, une note est encore fouillée, mais
+// préparée à chaque passe.
 const budgetTextesPrepares = 32 << 20
+
+// tailleTextesPrepares est la mémoire gardée par tous les caches de textes du
+// processus, tous profils confondus.
+var tailleTextesPrepares atomic.Int64
 
 // cacheTextes garde le texte préparé des notes d'une recherche à l'autre.
 // Utilisable sans initialisation ; sûr pour plusieurs passes en parallèle.
 type cacheTextes struct {
 	mu     sync.Mutex
 	textes map[string]textePrepare
-	taille int
+	// taille est la part de ce cache dans tailleTextesPrepares.
+	taille int64
+	// evictionVaine est la passe pour laquelle il ne reste plus rien à
+	// évincer : inutile de reparcourir le cache à chaque note de cette passe.
+	evictionVaine uint64
 }
 
 type textePrepare struct {
 	version store.VersionContenu
 	p       *search.Prepare
+	// taille est l'empreinte de l'entrée entière : texte, version, clé.
+	taille int64
+	// passe est la dernière recherche qui s'en est servie.
+	passe uint64
 }
 
-// lire rend le texte préparé de notePath s'il correspond à la version v.
-func (c *cacheTextes) lire(notePath string, v store.VersionContenu) (*search.Prepare, bool) {
+// lire rend le texte préparé de notePath s'il correspond à la version v, et
+// note que la passe s'en sert.
+func (c *cacheTextes) lire(notePath string, v store.VersionContenu, passe uint64) (*search.Prepare, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t, ok := c.textes[notePath]
 	if !ok || t.version != v {
 		return nil, false
 	}
+	if passe > t.passe {
+		t.passe = passe
+		c.textes[notePath] = t
+	}
 	return t.p, true
 }
 
-// garder retient p pour notePath, sauf si le budget est dépassé.
-func (c *cacheTextes) garder(notePath string, v store.VersionContenu, p *search.Prepare) {
+// garder retient p pour notePath, sauf si perimee le dit au moment de
+// ranger : le test se fait sous le verrou, après tout oublierTout fait par
+// une déconnexion qui a d'abord annulé la recherche.
+//
+// Si le budget est plein, les textes dont la passe en cours ne s'est pas
+// servie (notes hors de la portée, par exemple) laissent leur place. Ceux de
+// la passe en cours ne sont jamais évincés : la frappe suivante en aura
+// besoin, et les évincer les uns pour les autres ferait tout préparer à
+// chaque passe.
+func (c *cacheTextes) garder(notePath string, v store.VersionContenu, p *search.Prepare, passe uint64, perimee func() bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if perimee() {
+		return
+	}
 	if c.textes == nil {
 		c.textes = make(map[string]textePrepare)
 	}
-	if ancien, ok := c.textes[notePath]; ok {
-		c.taille -= ancien.p.Taille()
-		delete(c.textes, notePath)
-	}
-	if c.taille+p.Taille() > budgetTextesPrepares {
+	c.retirerLocked(notePath)
+	taille := int64(len(notePath) + v.Taille() + p.Taille())
+	if taille > budgetTextesPrepares {
 		return
 	}
-	c.textes[notePath] = textePrepare{version: v, p: p}
-	c.taille += p.Taille()
+	if tailleTextesPrepares.Load()+taille > budgetTextesPrepares {
+		c.evincerLocked(passe, taille)
+	}
+	if tailleTextesPrepares.Load()+taille > budgetTextesPrepares {
+		return
+	}
+	c.textes[notePath] = textePrepare{version: v, p: p, taille: taille, passe: passe}
+	c.taille += taille
+	tailleTextesPrepares.Add(taille)
+}
+
+// evincerLocked retire des textes d'avant la passe en cours jusqu'à faire
+// tenir besoin octets dans le budget, ou jusqu'à ne plus en trouver.
+func (c *cacheTextes) evincerLocked(passe uint64, besoin int64) {
+	if c.evictionVaine == passe {
+		return
+	}
+	for chemin, t := range c.textes {
+		if t.passe >= passe {
+			continue
+		}
+		c.retirerLocked(chemin)
+		if tailleTextesPrepares.Load()+besoin <= budgetTextesPrepares {
+			return
+		}
+	}
+	c.evictionVaine = passe
+}
+
+// retirerLocked oublie le texte de notePath, s'il est gardé.
+func (c *cacheTextes) retirerLocked(notePath string) {
+	t, ok := c.textes[notePath]
+	if !ok {
+		return
+	}
+	delete(c.textes, notePath)
+	c.taille -= t.taille
+	tailleTextesPrepares.Add(-t.taille)
 }
 
 // oublierAbsentes retire les textes des notes qui ne sont plus en cache, ou
@@ -317,8 +383,25 @@ func (c *cacheTextes) oublierAbsentes(versions map[string]store.VersionContenu) 
 	defer c.mu.Unlock()
 	for chemin, t := range c.textes {
 		if v, ok := versions[chemin]; !ok || v != t.version {
-			c.taille -= t.p.Taille()
-			delete(c.textes, chemin)
+			c.retirerLocked(chemin)
 		}
 	}
 }
+
+// oublierTout rend toute la mémoire du cache.
+func (c *cacheTextes) oublierTout() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tailleTextesPrepares.Add(-c.taille)
+	c.textes = nil
+	c.taille = 0
+	c.evictionVaine = 0
+}
+
+// OublierTextesPrepares rend la mémoire gardée pour accélérer la recherche
+// dans le texte. La recherche suivante relira les notes, comme à froid.
+//
+// Android l'appelle quand l'application passe en arrière-plan ou manque de
+// mémoire, et pour les profils qu'on quitte. La déconnexion l'appelle
+// elle-même : le texte des notes du compte ne doit pas rester en mémoire.
+func (a *App) OublierTextesPrepares() { a.textesPrepares.oublierTout() }

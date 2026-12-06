@@ -170,9 +170,16 @@ func Preparer(text string) *Prepare {
 	return p
 }
 
-// Taille est l'empreinte mémoire approximative du texte préparé, en octets.
+// surcoutPrepare compte ce que Taille ne voit pas dans les champs : la
+// structure elle-même, les en-têtes de chaînes et de tranches.
+const surcoutPrepare = 128
+
+// Taille est l'empreinte mémoire du texte préparé, en octets : capacité
+// réservée des tranches comprise, pas seulement leur longueur, car c'est elle
+// qui reste allouée.
 func (p *Prepare) Taille() int {
-	return len(p.texte) + len(p.plie) + 8*len(p.lignesPlie) + 16*len(p.cachees)
+	return surcoutPrepare + len(p.texte) + len(p.plie) +
+		4*cap(p.lignesPlie) + 4*cap(p.lignesTexte) + 16*cap(p.cachees)
 }
 
 // Find compte les occurrences de query dans text et décrit la première.
@@ -200,6 +207,13 @@ func (p *Prepare) Find(query string, max int) (int, Match) {
 	}
 	cible := Fold(query)
 	if cible == "" {
+		return 0, Match{}
+	}
+	// Un terme ne franchit jamais une fin de ligne : une requête qui en
+	// contient une (deux lignes collées dans le champ) ne peut rien trouver.
+	// Sans cette garde, l'extrait cherchait la fin du terme au-delà de la
+	// ligne repliée, et la passe paniquait, ce qui tuait l'application.
+	if strings.IndexByte(cible, '\n') >= 0 {
 		return 0, Match{}
 	}
 

@@ -420,6 +420,7 @@ fun BrowserScreen(
                     dansLeTexte = etat.repartition.dansLeTexte,
                     rechercheTexte = etat.rechercheTexte,
                     rechercheTexteEnCours = etat.rechercheTexteEnCours,
+                    resultatsTextePerimes = !etat.rechercheTexteAJour,
                     // En arborescence, le chemin d'un résultat se lit depuis
                     // le dossier affiché ; en liste plate, depuis la racine.
                     dossierAffiche = etat.porteeRecherche,
@@ -689,6 +690,7 @@ private fun ListeEntrees(
     dansLeTexte: List<ResultatTexteDto>,
     rechercheTexte: RechercheTexteDto?,
     rechercheTexteEnCours: Boolean,
+    resultatsTextePerimes: Boolean,
     dossierAffiche: String,
     onOuvrirResultat: (ResultatTexteDto) -> Unit,
     grouperParMois: Boolean,
@@ -784,11 +786,20 @@ private fun ListeEntrees(
             // Préfixe dans la clé : la même note peut figurer plus haut par
             // son nom dans un autre état, et deux clés égales planteraient.
             item(key = "texte:${resultat.path}") {
-                LigneResultatTexte(
-                    resultat = resultat,
-                    dossierAffiche = dossierAffiche,
-                    onClick = { onOuvrirResultat(resultat) },
-                )
+                // Réponse à une requête précédente, gardée pendant la frappe
+                // pour que la section ne clignote pas : estompée, pour ne pas
+                // se lire comme une réponse à ce qui est tapé.
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (resultatsTextePerimes) ALPHA_RESULTAT_PERIME else 1f
+                    },
+                ) {
+                    LigneResultatTexte(
+                        resultat = resultat,
+                        dossierAffiche = dossierAffiche,
+                        onClick = { onOuvrirResultat(resultat) },
+                    )
+                }
             }
         }
         rechercheTexte?.takeIf { it.truncated }?.let { reponse ->
@@ -860,6 +871,9 @@ private fun NoteRecherche(texte: String) {
  * que sur les entrées du dossier affiché (v1). Un résultat d'un sous-dossier
  * montre son chemin depuis le dossier affiché.
  */
+/** Opacité d'un résultat « Dans le texte » qui répond à une requête précédente. */
+private const val ALPHA_RESULTAT_PERIME = 0.45f
+
 @Composable
 private fun LigneResultatTexte(
     resultat: ResultatTexteDto,
