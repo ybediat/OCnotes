@@ -88,6 +88,21 @@ class OCnotesException(
 }
 
 /**
+ * Code d'une lecture de secret impossible parce que le Keystore Android est
+ * momentanément indisponible (ProviderException). Le secret est toujours là :
+ * ce n'est ni une session perdue ni un secret absent, il suffit de réessayer.
+ */
+const val CODE_SECRET_INDISPONIBLE = "KEYSTORE_UNAVAILABLE"
+
+/** Vrai si l'erreur vient d'un Keystore momentanément indisponible. */
+val OCnotesException.secretIndisponible: Boolean
+    get() = code == CODE_SECRET_INDISPONIBLE
+
+/** Erreur levée par le TokenStore quand le Keystore ne répond pas. */
+fun erreurSecretIndisponible(cause: Throwable): OCnotesException =
+    OCnotesException(ErrorCategory.LOCAL, CODE_SECRET_INDISPONIBLE, cause.javaClass.simpleName, cause)
+
+/**
  * Traduit un code d'étiquette en catégorie.
  *
  * Sert au champ `errorCode` de `SyncJSON`, où l'incident arrive dans une

@@ -19,6 +19,7 @@ import mobile.Mobile
 import mobile.App as GoApp
 import net.openid.appauth.AuthorizationException
 import java.io.File
+import java.security.ProviderException
 
 /**
  * Issue d'une tentative de remontée de session hors ligne.
@@ -501,6 +502,13 @@ class OCnotesRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: OCnotesException) {
+            if (e.secretIndisponible) {
+                // Keystore momentanément muet : le secret n'est ni lu ni
+                // effacé. Sans lui, pas de session à remonter ; rien ne dit
+                // pour autant qu'il manque un espace.
+                journal("restore : Keystore indisponible") // i18n-ok : trace de diagnostic
+                return@withLock RestoreOutcome.AUCUNE_SESSION
+            }
             // Aucun réseau n'entre en jeu ici : le seul échec possible est
             // l'absence d'espace enregistré. Il faut alors passer par Connect
             // puis la sélection d'espace.
@@ -546,10 +554,10 @@ class OCnotesRepository(
                     val neuf = try {
                         refreshOidcToken(allowStaleOnFailure = false, force = true)
                     } catch (echec: OCnotesException) {
-                        // Seule une panne passagère laisse un doute (« hors
-                        // ligne »). Pas de refresh token, état inutilisable :
+                        // Seule une panne passagère (réseau, Keystore muet)
+                        // laisse un doute (« hors ligne »). Pas de refresh token, état inutilisable :
                         // le refus du serveur reste le verdict.
-                        if (echecPassager(echec)) throw echec
+                        if (echec.secretIndisponible || echecPassager(echec)) throw echec
                         throw e
                     } ?: throw e
                     call { it.connectOIDC(current.serverUrl, current.username, neuf) }
@@ -575,6 +583,8 @@ class OCnotesRepository(
                 invalidateSession("validation")
                 ValidationSession.TOKEN_REFUSE
             } else {
+                // Keystore indisponible compris : LOCAL, donc pas de verdict.
+                // L'utilisateur garde ses notes, la session n'est pas touchée.
                 journal("validation sans verdict (${e.category}/${e.code})") // i18n-ok : trace de diagnostic
                 ValidationSession.HORS_LIGNE
             }
@@ -587,6 +597,10 @@ class OCnotesRepository(
      * l'appelant peut alors rejouer son geste une fois avant de déclarer la
      * session perdue. Toujours faux en App Token, qu'aucun renouvellement ne
      * répare.
+     *
+     * Relance l'erreur [secretIndisponible] : un Keystore momentanément muet
+     * ne prouve pas que la session soit perdue, l'appelant doit réessayer
+     * plus tard au lieu de l'invalider.
      */
     suspend fun renouvelerApresRefus(): Boolean = try {
         if (state().authMode != AuthMode.OIDC) {
@@ -597,7 +611,8 @@ class OCnotesRepository(
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (_: OCnotesException) {
+    } catch (e: OCnotesException) {
+        if (e.secretIndisponible) throw e
         false
     }
 
@@ -921,7 +936,7 @@ class OCnotesRepository(
         force: Boolean = false,
     ): String? {
         if (state().authMode != AuthMode.OIDC) return null
-        val serialized = tokenStore.oidcState() ?: return null
+        val serialized = lireEtatOidc(allowStaleOnFailure) ?: return null
 
         // Chemin rapide : jeton encore valide, aucun verrou, aucune écriture.
         if (!force) oidcManager.accessTokenIfFresh(serialized)?.let { return pousserAuCoeur(it) }
@@ -930,7 +945,7 @@ class OCnotesRepository(
             // Un autre appel a pu renouveler pendant l'attente du verrou. Un
             // état disparu veut dire déconnexion : renouveler l'ancien le
             // réécrirait dans le TokenStore qu'on vient de vider.
-            val courant = tokenStore.oidcState() ?: return@withLock null
+            val courant = lireEtatOidc(allowStaleOnFailure) ?: return@withLock null
             if (!force) {
                 oidcManager.accessTokenIfFresh(courant)?.let { return@withLock pousserAuCoeur(it) }
             }
@@ -955,17 +970,31 @@ class OCnotesRepository(
     }
 
     /**
+     * Lit l'état OIDC. Keystore indisponible : un geste tolérant (synchro,
+     * listing) continue avec le jeton déjà poussé au cœur, comme hors
+     * connexion ; un appel qui exige un jeton frais reçoit l'erreur.
+     */
+    private suspend fun lireEtatOidc(tolerant: Boolean): String? = try {
+        tokenStore.oidcState()
+    } catch (e: OCnotesException) {
+        if (!tolerant || !e.secretIndisponible) throw e
+        journal("état OIDC illisible pour l'instant (Keystore indisponible)") // i18n-ok : trace de diagnostic
+        null
+    }
+
+    /**
      * Un refus de l'IdP (refresh token expiré ou révoqué) devient une erreur
      * `AUTH` : il faut se reconnecter. Classé `LOCAL` par [OCnotesException.from],
      * il faisait conclure « hors ligne » au démarrage. Une panne réseau garde
      * son classement d'avant.
      */
-    private fun exceptionRenouvellement(t: Throwable): OCnotesException =
-        if (t is AuthorizationException && renouvellementRefuse(t.type, t.error)) {
+    private fun exceptionRenouvellement(t: Throwable): OCnotesException = when {
+        t is AuthorizationException && renouvellementRefuse(t.type, t.error) ->
             OCnotesException(ErrorCategory.AUTH, CODE_AUTH, t.error.orEmpty(), t)
-        } else {
-            OCnotesException.from(t)
-        }
+        // Keystore muet à l'écriture du nouvel état : même règle qu'à la lecture.
+        t is ProviderException -> erreurSecretIndisponible(t)
+        else -> OCnotesException.from(t)
+    }
 
     /**
      * Ni message ni URL : le type d'exception et, pour AppAuth, le couple
