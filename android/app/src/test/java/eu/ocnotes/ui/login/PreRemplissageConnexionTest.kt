@@ -2,6 +2,8 @@ package eu.ocnotes.ui.login
 
 import eu.ocnotes.data.AppStateDto
 import eu.ocnotes.data.AuthMode
+import eu.ocnotes.data.ErrorCategory
+import eu.ocnotes.data.OCnotesException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,5 +45,13 @@ class PreRemplissageConnexionTest {
         assertTrue(saisieIdentifiantsImposee(AppStateDto(serverUrl = serveur, authMode = AuthMode.APP_TOKEN)))
         // État illisible : on ne présume rien.
         assertTrue(saisieIdentifiantsImposee(null))
+    }
+
+    @Test
+    fun `seul le refus pour compte different impose la saisie a la relance`() {
+        assertTrue(estRefusAutreCompte(OCnotesException(ErrorCategory.LOCAL, "ACCOUNT_MISMATCH", "")))
+        // Code comparé après normalisation.
+        assertTrue(estRefusAutreCompte(OCnotesException(ErrorCategory.LOCAL, " account_mismatch ", "")))
+        assertFalse(estRefusAutreCompte(OCnotesException(ErrorCategory.AUTH, "AUTH", "")))
     }
 }

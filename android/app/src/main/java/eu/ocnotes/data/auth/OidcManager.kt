@@ -5,7 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import net.openid.appauth.AuthState
@@ -147,18 +151,27 @@ class OidcManager(private val context: Context) {
     }
 
     /**
-     * Révoque auprès de l'IdP (RFC 7009) le refresh token de la session qu'on
-     * quitte, à défaut l'access token. Au mieux : sans `revocation_endpoint`
-     * annoncé en HTTPS, hors connexion ou en cas de refus, rien ne se passe.
-     * La déconnexion locale ne doit jamais dépendre du réseau.
+     * Portée propre aux révocations : elles survivent à l'écran qui a lancé
+     * la déconnexion, qui se ferme aussitôt après.
      */
-    suspend fun revoquer(serializedState: String) {
-        try {
-            withContext(Dispatchers.IO) { envoyerRevocation(serializedState) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Échec silencieux : le jeton expirera de lui-même côté serveur.
+    private val porteeRevocation = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Révoque auprès de l'IdP (RFC 7009) le refresh token de la session qu'on
+     * quitte, à défaut l'access token. Au mieux et en arrière-plan : sans
+     * `revocation_endpoint` annoncé en HTTPS sur un hôte déjà connu, hors
+     * connexion ou en cas de refus, rien ne se passe. La déconnexion locale
+     * n'attend jamais le réseau.
+     */
+    fun revoquerEnArrierePlan(serializedState: String) {
+        porteeRevocation.launch {
+            try {
+                envoyerRevocation(serializedState)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Échec silencieux : le jeton expirera de lui-même côté serveur.
+            }
         }
     }
 
@@ -167,12 +180,22 @@ class OidcManager(private val context: Context) {
         val refresh = state.refreshToken?.takeIf { it.isNotBlank() }
         val jeton = refresh ?: state.accessToken?.takeIf { it.isNotBlank() } ?: return
         val typeJeton = if (refresh != null) "refresh_token" else "access_token"
-        val adresse = state.authorizationServiceConfiguration?.discoveryDoc?.docJson
+        val configuration = state.authorizationServiceConfiguration ?: return
+        val adresse = configuration.discoveryDoc?.docJson
             ?.optString(REVOCATION_ENDPOINT).orEmpty().trim()
         if (adresse.isEmpty()) return
         val uri = Uri.parse(adresse)
         // Le jeton ne part qu'en HTTPS, comme tout le reste de la connexion.
         if (uri.scheme != "https" || uri.host.isNullOrBlank()) return
+        // Et seulement vers un hôte que la connexion a déjà vu (et que
+        // l'utilisateur a confirmé s'il était étranger au serveur) : un
+        // document de découverte ne doit pas pouvoir l'envoyer ailleurs.
+        val hotesConnus = listOfNotNull(
+            configuration.discoveryDoc?.issuer?.let { Uri.parse(it).host },
+            configuration.authorizationEndpoint.host,
+            configuration.tokenEndpoint.host,
+        ).map { it.trim().lowercase() }
+        if (uri.host!!.trim().lowercase() !in hotesConnus) return
 
         val corps = listOf(
             "token" to jeton,
@@ -196,7 +219,10 @@ class OidcManager(private val context: Context) {
     }
 
     /** À appeler si le conteneur applicatif est démantelé (tests inclus). */
-    fun close() = service.dispose()
+    fun close() {
+        porteeRevocation.cancel()
+        service.dispose()
+    }
 
     private suspend fun fetchConfiguration(issuer: Uri): AuthorizationServiceConfiguration =
         suspendCancellableCoroutine { continuation ->
@@ -270,7 +296,7 @@ class OidcManager(private val context: Context) {
         const val SCOPES_PROPERTY = "http://opencloud.eu/ns/oidc/scopes"
         val DEFAULT_SCOPES = listOf("openid", "profile", "email", "offline_access")
         const val TIMEOUT_MS = 15_000
-        // Court : la déconnexion attend cette requête, et elle n'est qu'un plus.
+        // Court : la révocation n'est qu'un plus, elle ne doit pas traîner.
         const val REVOCATION_TIMEOUT_MS = 5_000
         const val REVOCATION_ENDPOINT = "revocation_endpoint"
     }

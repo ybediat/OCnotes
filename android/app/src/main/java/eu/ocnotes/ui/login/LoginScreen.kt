@@ -173,6 +173,23 @@ fun LoginScreen(
                 .focusRequester(serverFocusRequester),
         )
 
+        // Juste sous l'adresse : c'est la seule donnée dont la connexion par
+        // navigateur a besoin. Grisé tant que l'adresse est vide.
+        if (etat.configurationChargee) {
+            OutlinedButton(
+                onClick = viewModel::connecterAvecNavigateur,
+                enabled = etat.peutOuvrirNavigateur,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.login_oidc_connecter))
+            }
+            Text(
+                text = stringResource(R.string.login_oidc_aide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         OutlinedTextField(
             value = etat.username,
             onValueChange = viewModel::onUsernameChange,
@@ -298,21 +315,6 @@ fun LoginScreen(
                         R.string.login_continuer_local_aide
                     },
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (etat.configurationChargee) {
-            OutlinedButton(
-                onClick = viewModel::connecterAvecNavigateur,
-                enabled = !etat.enCours,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.login_oidc_connecter))
-            }
-            Text(
-                text = stringResource(R.string.login_oidc_aide),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

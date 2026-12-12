@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import eu.ocnotes.data.auth.OidcManager
+import eu.ocnotes.data.auth.renouvellementPassager
 import eu.ocnotes.data.auth.renouvellementRefuse
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -322,7 +323,10 @@ class OCnotesRepository(
         call { it.connect(serverUrl.trim(), username.trim(), token) }
         refuserDoublon()
         enregistrerSecret { tokenStore.saveAppToken(token) }
-        enregistrerCompte()
+        // La connexion est acquise : un registre en panne (disque plein,
+        // profil retiré entre-temps) ne doit ni la faire échouer ni faire
+        // planter l'écran. Le prochain restore le remettra à jour.
+        enregistrerCompteSansEchec()
         sessionOpen = true
         _sessionValidee.value = true
         _sessionExpired.value = false
@@ -394,7 +398,8 @@ class OCnotesRepository(
         call { it.connectOIDC(serverUrl.trim(), subject, accessToken) }
         refuserDoublon()
         enregistrerSecret { tokenStore.saveOidcState(serializedState) }
-        enregistrerCompte()
+        // Même règle qu'en App Token : le registre se répare au restore.
+        enregistrerCompteSansEchec()
         sessionOpen = true
         _sessionValidee.value = true
         _sessionExpired.value = false
@@ -538,7 +543,15 @@ class OCnotesRepository(
                     // redémarré) : un renouvellement forcé peut encore
                     // sauver la session. Son refus, lui, est définitif.
                     journal("validation : jeton refusé, renouvellement forcé") // i18n-ok : trace de diagnostic
-                    val neuf = refreshOidcToken(allowStaleOnFailure = false, force = true) ?: throw e
+                    val neuf = try {
+                        refreshOidcToken(allowStaleOnFailure = false, force = true)
+                    } catch (echec: OCnotesException) {
+                        // Seule une panne passagère laisse un doute (« hors
+                        // ligne »). Pas de refresh token, état inutilisable :
+                        // le refus du serveur reste le verdict.
+                        if (echecPassager(echec)) throw echec
+                        throw e
+                    } ?: throw e
                     call { it.connectOIDC(current.serverUrl, current.username, neuf) }
                 }
             } else {
@@ -613,22 +626,30 @@ class OCnotesRepository(
     suspend fun disconnect() {
         operationMutex.withLock {
             journal("déconnexion demandée") // i18n-ok : trace de diagnostic
-            // Lu avant l'effacement, pour la révocation. Illisible : tant pis,
-            // la déconnexion locale passe avant tout.
-            val etatOidc = try {
-                tokenStore.oidcState()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
+            // Sous le verrou du renouvellement : aucun refresh ne peut finir
+            // entre la lecture de l'état et son effacement, ni réécrire un
+            // secret effacé, et l'état lu est le dernier (rotation comprise).
+            val etatOidc = oidcRefreshMutex.withLock {
+                // Lu avant l'effacement, pour la révocation. Illisible : tant
+                // pis, la déconnexion locale passe avant tout.
+                val etat = try {
+                    tokenStore.oidcState()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                call { it.disconnect() }
+                // Le cœur est vidé : à partir d'ici, plus rien ne doit faire
+                // échouer la déconnexion. Un Keystore ou un registre en panne
+                // laissait l'appli planter, secret en place et tiroir périmé.
+                bestEffortLocalCleanup { tokenStore.clear() }
+                bestEffortLocalCleanup { accountRegistry.recordDisconnected(accountId) }
+                etat
             }
-            call { it.disconnect() }
-            // Le cœur est vidé : à partir d'ici, plus rien ne doit faire
-            // échouer la déconnexion. Un Keystore ou un registre en panne
-            // laissait l'appli planter, secret en place et tiroir périmé.
-            etatOidc?.let { oidcManager.revoquer(it) }
-            bestEffortLocalCleanup { tokenStore.clear() }
-            bestEffortLocalCleanup { accountRegistry.recordDisconnected(accountId) }
+            // Après le nettoyage local et sans l'attendre : une appli tuée
+            // pendant la requête ne laisse plus de secret derrière elle.
+            etatOidc?.let { oidcManager.revoquerEnArrierePlan(it) }
             sessionOpen = false
             oidcTokenPousseAuCoeur = null
             _sessionValidee.value = false
@@ -906,8 +927,10 @@ class OCnotesRepository(
         if (!force) oidcManager.accessTokenIfFresh(serialized)?.let { return pousserAuCoeur(it) }
 
         return oidcRefreshMutex.withLock {
-            // Un autre appel a pu renouveler pendant l'attente du verrou.
-            val courant = tokenStore.oidcState() ?: serialized
+            // Un autre appel a pu renouveler pendant l'attente du verrou. Un
+            // état disparu veut dire déconnexion : renouveler l'ancien le
+            // réécrirait dans le TokenStore qu'on vient de vider.
+            val courant = tokenStore.oidcState() ?: return@withLock null
             if (!force) {
                 oidcManager.accessTokenIfFresh(courant)?.let { return@withLock pousserAuCoeur(it) }
             }
@@ -923,6 +946,12 @@ class OCnotesRepository(
                 oidcManager.lastAccessToken(courant)?.let { pousserAuCoeur(it) }
             }
         }
+    }
+
+    /** Vrai si le renouvellement a échoué sur une panne réseau ou serveur passagère. */
+    private fun echecPassager(e: OCnotesException): Boolean {
+        val cause = e.cause
+        return cause is AuthorizationException && renouvellementPassager(cause.type, cause.code, cause.error)
     }
 
     /**

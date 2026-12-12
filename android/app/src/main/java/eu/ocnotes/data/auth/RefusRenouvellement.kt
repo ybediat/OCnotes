@@ -24,3 +24,21 @@ internal fun renouvellementRefuse(type: Int, erreur: String?): Boolean {
     val code = erreur.orEmpty().trim().lowercase()
     return code !in ERREURS_PASSAGERES
 }
+
+/** Codes AppAuth des erreurs générales réseau (`NETWORK_ERROR`) et serveur (`SERVER_ERROR`). */
+private const val CODE_ERREUR_RESEAU = 3
+private const val CODE_ERREUR_SERVEUR = 4
+
+/**
+ * Vrai si l'échec d'un renouvellement tient à une panne passagère (réseau
+ * coupé, serveur en erreur) : réessayer plus tard peut aboutir. Faux pour un
+ * refus de l'IdP, mais aussi pour l'absence de refresh token ou un état
+ * AppAuth inutilisable, qu'aucune attente ne répare.
+ *
+ * [type], [code] et [erreur] sont les champs de [AuthorizationException].
+ */
+internal fun renouvellementPassager(type: Int, code: Int, erreur: String?): Boolean = when (type) {
+    AuthorizationException.TYPE_GENERAL_ERROR -> code == CODE_ERREUR_RESEAU || code == CODE_ERREUR_SERVEUR
+    AuthorizationException.TYPE_OAUTH_TOKEN_ERROR -> erreur.orEmpty().trim().lowercase() in ERREURS_PASSAGERES
+    else -> false
+}

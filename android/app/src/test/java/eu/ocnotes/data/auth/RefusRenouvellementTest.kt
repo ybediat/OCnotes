@@ -35,4 +35,21 @@ class RefusRenouvellementTest {
         assertFalse(renouvellementRefuse(AuthorizationException.TYPE_GENERAL_ERROR, null))
         assertFalse(renouvellementRefuse(AuthorizationException.TYPE_GENERAL_ERROR, "invalid_grant"))
     }
+
+    @Test
+    fun `panne reseau ou serveur est passagere`() {
+        val generale = AuthorizationException.TYPE_GENERAL_ERROR
+        assertTrue(renouvellementPassager(generale, 3, null))
+        assertTrue(renouvellementPassager(generale, 4, null))
+        assertTrue(renouvellementPassager(erreurJeton, 2000, " Server_Error "))
+    }
+
+    @Test
+    fun `refus, absence de refresh token ou etat inutilisable ne sont pas passagers`() {
+        assertFalse(renouvellementPassager(erreurJeton, 2002, "invalid_grant"))
+        // Pas de refresh token : AppAuth lève CLIENT_ERROR des erreurs d'autorisation.
+        assertFalse(renouvellementPassager(AuthorizationException.TYPE_OAUTH_AUTHORIZATION_ERROR, 1007, null))
+        // Réponse illisible (JSON_DESERIALIZATION_ERROR).
+        assertFalse(renouvellementPassager(AuthorizationException.TYPE_GENERAL_ERROR, 5, null))
+    }
 }

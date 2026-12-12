@@ -18,6 +18,7 @@ import eu.ocnotes.data.ErrorCategory
 import eu.ocnotes.data.OCnotesException
 import eu.ocnotes.data.OCnotesRepository
 import eu.ocnotes.data.TokenStore
+import eu.ocnotes.data.auth.OidcConnexion
 import eu.ocnotes.data.auth.OidcManager
 import eu.ocnotes.ui.common.Texte
 import eu.ocnotes.ui.common.texte
@@ -74,6 +75,13 @@ data class LoginUiState(
             username.isNotBlank() &&
             appToken.isNotBlank()
 
+    /**
+     * Le bouton « navigateur » ne demande que l'adresse : grisé tant que le
+     * champ est vide ou ne contient que des blancs (espaces insécables
+     * compris, que `isBlank` reconnaît).
+     */
+    val peutOuvrirNavigateur: Boolean
+        get() = !enCours && serverUrl.isNotBlank()
 }
 
 class LoginViewModel(
@@ -98,6 +106,15 @@ class LoginViewModel(
      * relance simplement la connexion.
      */
     private var intentEnAttente: Intent? = null
+
+    /**
+     * Vrai après une connexion par navigateur qui a ramené un autre compte que
+     * celui du profil : le navigateur garde la session de ce compte (ajouté
+     * ailleurs, par exemple), et la relance sans `prompt=login` le
+     * ramènerait en silence. La tentative suivante redemande donc les
+     * identifiants.
+     */
+    private var saisieImposeeApresRefus = false
 
     init {
         // Repré-remplissage : après un token expiré ou un démarrage hors
@@ -202,7 +219,7 @@ class LoginViewModel(
                 }
                 val demande = oidcManager.authorizationRequest(
                     etat.serverUrl,
-                    forcerSaisie = saisieIdentifiantsImposee(actuel),
+                    forcerSaisie = saisieImposeeApresRefus || saisieIdentifiantsImposee(actuel),
                 )
                 if (demande.hotesEtrangers.isEmpty()) {
                     _ouvrirNavigateurOidc.emit(demande.intent)
@@ -250,8 +267,10 @@ class LoginViewModel(
         }
 
         viewModelScope.launch {
+            // Gardée hors du `try` : en cas de refus, ses jetons sont révoqués.
+            var connexion: OidcConnexion? = null
             try {
-                val connexion = oidcManager.finishAuthorization(data)
+                connexion = oidcManager.finishAuthorization(data)
                 repository.connectOidc(
                     serverUrl = server,
                     subject = connexion.accountId,
@@ -276,6 +295,21 @@ class LoginViewModel(
             } catch (e: CompteDejaPresentException) {
                 _uiState.update { it.copy(enCours = false) }
                 surCompteDejaPresent(e)
+            } catch (e: OCnotesException) {
+                if (estRefusAutreCompte(e)) {
+                    // Session d'un compte dont ce profil ne veut pas : on ne
+                    // la garde pas côté IdP, et la relance redemandera les
+                    // identifiants au lieu de rouvrir ce même compte.
+                    saisieImposeeApresRefus = true
+                    connexion?.let { oidcManager.revoquerEnArrierePlan(it.serializedState) }
+                    _uiState.update {
+                        it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_autre_compte))
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_erreur))
+                    }
+                }
             } catch (_: Throwable) {
                 _uiState.update {
                     it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_erreur))
@@ -383,3 +417,10 @@ internal fun nomPreRempli(etat: AppStateDto?): String =
  */
 internal fun saisieIdentifiantsImposee(etat: AppStateDto?): Boolean =
     etat == null || etat.serverUrl.isBlank() || !estOidc(etat)
+
+/** Code du cœur Go quand l'identité ne correspond pas au profil (`CodeAccountMismatch`). */
+private const val CODE_COMPTE_DIFFERENT = "ACCOUNT_MISMATCH"
+
+/** Vrai si le cœur a refusé la connexion parce qu'elle ouvre un autre compte que celui du profil. */
+internal fun estRefusAutreCompte(e: OCnotesException): Boolean =
+    e.code.trim().uppercase() == CODE_COMPTE_DIFFERENT

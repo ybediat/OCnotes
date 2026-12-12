@@ -134,6 +134,7 @@
     <string name="login_oidc_aide">Expérimental — nécessite un serveur configuré pour OCnotes.</string>
     <string name="login_oidc_annulee">Connexion par navigateur annulée.</string>
     <string name="login_oidc_erreur">La connexion par navigateur n’a pas abouti. Vérifiez que ce serveur autorise OCnotes.</string>
+    <string name="login_oidc_autre_compte">Le navigateur a ouvert un autre compte que celui de ce profil. Relancez la connexion : vos identifiants vous seront demandés.</string>
     <string name="login_idp_titre">Identification sur un autre site</string>
     <string name="login_idp_intro">Le serveur %1$s vous envoie vous identifier sur :</string>
     <string name="login_idp_avertissement">Le jeton obtenu sera ensuite remis à %1$s. Ne continuez que si vous reconnaissez ce site comme le fournisseur d\'identité de votre organisation et que vous faites confiance à ce serveur.</string>

@@ -121,6 +121,7 @@
     <string name="login_oidc_aide">Experimental: requiere un servidor configurado para OCnotes.</string>
     <string name="login_oidc_annulee">Se canceló el inicio de sesión en el navegador.</string>
     <string name="login_oidc_erreur">No se completó el inicio de sesión. Comprueba que este servidor permita OCnotes.</string>
+    <string name="login_oidc_autre_compte">El navegador abrió una cuenta distinta a la de este perfil. Vuelve a intentarlo: se te pedirán tus credenciales.</string>
     <string name="login_idp_titre">Identificación en otro sitio</string>
     <string name="login_idp_intro">El servidor %1$s te envía a identificarte en:</string>
     <string name="login_idp_avertissement">El token obtenido se entregará después a %1$s. Continúa solo si reconoces este sitio como el proveedor de identidad de tu organización y confías en este servidor.</string>
