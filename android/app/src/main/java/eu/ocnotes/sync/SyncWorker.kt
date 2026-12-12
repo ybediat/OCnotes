@@ -10,6 +10,7 @@ import eu.ocnotes.data.ErrorCategory
 import eu.ocnotes.data.OCnotesException
 import eu.ocnotes.data.OCnotesRepository
 import eu.ocnotes.data.SyncResultDto
+import eu.ocnotes.data.secretIndisponible
 
 /**
  * Une passe de synchronisation, exécutée par WorkManager.
@@ -88,6 +89,13 @@ class SyncWorker(
                 else -> Result.success()
             }
         } catch (e: OCnotesException) {
+            if (e.secretIndisponible) {
+                // Keystore momentanément muet pendant le renouvellement : rien
+                // ne prouve que la session soit perdue. On réessaiera plus
+                // tard, sans renvoyer l'utilisateur à l'écran de connexion.
+                Log.i(TAG, "Keystore indisponible : passe reportée")
+                return Result.retry()
+            }
             // Seuls deux cas arrivent ici : aucun espace de travail choisi, ou
             // un token devenu invalide. Réessayer ne servirait à rien, il faut
             // un geste de l'utilisateur.

@@ -88,7 +88,10 @@ class TokenStore(
         runCatching { keyStore().deleteEntry(KEY_ALIAS) }
     }
 
-    /** Le token enregistré, ou `null` si aucun token n'est disponible. */
+    /**
+     * Le token enregistré, ou `null` si aucun token n'est enregistré.
+     * Lève [erreurSecretIndisponible] si le Keystore ne répond pas.
+     */
     suspend fun appToken(): String? = withContext(Dispatchers.IO) {
         val encoded = prefs().getString(KEY_APP_TOKEN, null) ?: return@withContext null
 
@@ -109,12 +112,12 @@ class TokenStore(
             // Base64 ou format de donnée malformé : même comportement sûr.
             discardUnreadableToken()
             null
-        } catch (_: ProviderException) {
+        } catch (e: ProviderException) {
             // Keystore momentanément indisponible (hors de la hiérarchie
             // GeneralSecurityException) : rien n'est effacé, le secret peut
-            // redevenir lisible au lancement suivant. Laissée filer, elle
-            // faisait planter le démarrage.
-            null
+            // redevenir lisible plus tard. Signalé à part, pour que personne
+            // n'en conclue à un secret absent ni à une session perdue.
+            throw erreurSecretIndisponible(e)
         }
     }
 
@@ -126,7 +129,10 @@ class TokenStore(
         }
     }
 
-    /** État AppAuth complet, chiffré : access token, refresh token et issuer. */
+    /**
+     * État AppAuth complet, chiffré : access token, refresh token et issuer.
+     * Lève [erreurSecretIndisponible] si le Keystore ne répond pas.
+     */
     suspend fun oidcState(): String? = withContext(Dispatchers.IO) {
         val encoded = prefs().getString(KEY_OIDC_STATE, null) ?: return@withContext null
         try {
@@ -137,9 +143,9 @@ class TokenStore(
         } catch (_: IllegalArgumentException) {
             discardUnreadableToken()
             null
-        } catch (_: ProviderException) {
-            // Même règle que pour l'App Token : indisponible n'est pas illisible.
-            null
+        } catch (e: ProviderException) {
+            // Même règle que pour l'App Token : indisponible n'est pas absent.
+            throw erreurSecretIndisponible(e)
         }
     }
 

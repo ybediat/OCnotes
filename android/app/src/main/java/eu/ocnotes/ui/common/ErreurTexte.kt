@@ -1,6 +1,7 @@
 package eu.ocnotes.ui.common
 
 import eu.ocnotes.R
+import eu.ocnotes.data.CODE_SECRET_INDISPONIBLE
 import eu.ocnotes.data.ErrorCategory
 import eu.ocnotes.data.OCnotesException
 import mobile.Mobile
@@ -73,6 +74,8 @@ private fun texteLocal(code: String): Texte? = when (code) {
     "DOC_TOO_LARGE" -> Texte.de(R.string.err_document_trop_volumineux)
     "FILE_TOO_LARGE" -> Texte.de(R.string.err_fichier_trop_volumineux)
     "STORAGE_IO" -> Texte.de(R.string.err_stockage)
+    // Keystore momentanément indisponible : même message que le stockage.
+    CODE_SECRET_INDISPONIBLE -> Texte.de(R.string.err_stockage)
     "CONTENT_NOT_CACHED" -> Texte.de(R.string.err_contenu_a_telecharger)
     "CONTENT_MISSING" -> Texte.de(R.string.err_contenu_perdu)
     "SERVER_URL_MISSING" -> Texte.de(R.string.err_url_serveur_manquante)
