@@ -51,6 +51,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import eu.ocnotes.R
 import eu.ocnotes.appContainer
+import eu.ocnotes.data.AppStateDto
+import eu.ocnotes.data.AuthMode
 import eu.ocnotes.data.PoliceInterface
 import eu.ocnotes.ui.common.Bandeau
 import eu.ocnotes.ui.common.BoutonDangereux
@@ -156,6 +158,10 @@ fun SettingsScreen(
             // Une valeur absente s'affiche en tiret plutôt qu'en vide :
             // la ligne garde sa place, et l'absence se voit.
             val absent = stringResource(R.string.commun_valeur_vide)
+            // Le registre garde le dernier nom connu du compte actif, même
+            // quand le cœur ne l'a pas encore relu sur le serveur.
+            val compteActif by LocalContext.current.appContainer.accountRegistry.state
+                .collectAsStateWithLifecycle()
 
             if (etat.modeLocal) {
                 Text(
@@ -181,7 +187,12 @@ fun SettingsScreen(
                 )
                 Ligne(
                     libelle = stringResource(R.string.reglages_utilisateur),
-                    valeur = etat.etat.username.ifBlank { absent },
+                    // Le nom lisible, comme le tiroir, et non `username` : en
+                    // OIDC c'est le subject, l'identifiant opaque du serveur.
+                    valeur = nomUtilisateurAffiche(
+                        etat.etat,
+                        compteActif.active.displayName,
+                    ).ifBlank { absent },
                 )
 
                 if (!etat.tokenValide) {
@@ -932,3 +943,28 @@ private fun dateCourte(millis: Long): String {
     return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
         .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale))
 }
+
+/**
+ * Nom de l'utilisateur montré dans les réglages, dans cet ordre :
+ * le nom lu par le cœur (LibreGraph), puis celui gardé par le registre
+ * ([nomRegistre]), puis l'identifiant de connexion, sauf en OIDC où
+ * `username` est le subject, un code opaque. Vide si rien ne convient.
+ * Chaque valeur est normalisée (NFC, espaces insécables, blancs en trop).
+ */
+internal fun nomUtilisateurAffiche(etat: AppStateDto, nomRegistre: String): String {
+    val nomCoeur = nettoyerNom(etat.displayName)
+    if (nomCoeur.isNotEmpty()) return nomCoeur
+    val nomGarde = nettoyerNom(nomRegistre)
+    if (nomGarde.isNotEmpty()) return nomGarde
+    // Comparaison normalisée : casse et blancs ne changent pas le mode.
+    if (etat.authMode.trim().lowercase() == AuthMode.OIDC) return ""
+    return nettoyerNom(etat.username)
+}
+
+/** NFC, espaces insécables remplacés, blancs regroupés ; la casse est gardée. */
+private fun nettoyerNom(nom: String): String =
+    java.text.Normalizer.normalize(nom, java.text.Normalizer.Form.NFC)
+        .replace('\u00A0', ' ')
+        .replace('\u202F', ' ')
+        .trim()
+        .replace(Regex("\\s+"), " ")
