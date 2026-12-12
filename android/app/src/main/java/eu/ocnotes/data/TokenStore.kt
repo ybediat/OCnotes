@@ -244,17 +244,35 @@ class TokenStore(
     private val aad: ByteArray get() =
         "eu.ocnotes.account-secret.v3:$accountId".toByteArray(Charsets.UTF_8)
 
-    private companion object {
+    companion object {
+        /**
+         * Efface le secret et la clé d'un profil supprimé dont la suppression
+         * a été interrompue. Sans passer par une instance : celle-ci reprendrait
+         * d'abord l'ancien secret global, qu'il ne faut surtout pas verser dans
+         * un profil qu'on efface.
+         */
+        @SuppressLint("ApplySharedPref")
+        suspend fun effacerOrphelin(context: Context, accountId: String) = withContext(Dispatchers.IO) {
+            val nom = "${FILE_NAME}_$accountId"
+            context.getSharedPreferences(nom, Context.MODE_PRIVATE).edit().clear().commit()
+            context.deleteSharedPreferences(nom)
+            runCatching {
+                KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                    .deleteEntry("${KEY_ALIAS}_$accountId")
+            }
+            Unit
+        }
+
         // FILE_NAME et KEY_ALIAS nus désignent aussi le schéma global d'avant
         // les profils, que reprendreAncienSecret reprend puis efface.
-        const val FILE_NAME = "ocnotes_secrets_v2"
-        const val KEY_APP_TOKEN = "app_token"
-        const val KEY_OIDC_STATE = "oidc_state"
-        const val KEY_ALIAS = "ocnotes_app_token_v2"
-        const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val AES_KEY_SIZE_BITS = 256
-        const val GCM_TAG_LENGTH_BITS = 128
-        val LEGACY_AAD = "eu.ocnotes.app-token.v2".toByteArray(Charsets.UTF_8)
+        private const val FILE_NAME = "ocnotes_secrets_v2"
+        private const val KEY_APP_TOKEN = "app_token"
+        private const val KEY_OIDC_STATE = "oidc_state"
+        private const val KEY_ALIAS = "ocnotes_app_token_v2"
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val AES_KEY_SIZE_BITS = 256
+        private const val GCM_TAG_LENGTH_BITS = 128
+        private val LEGACY_AAD = "eu.ocnotes.app-token.v2".toByteArray(Charsets.UTF_8)
     }
 }
