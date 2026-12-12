@@ -9,6 +9,7 @@ import eu.ocnotes.OCnotesApplication
 import eu.ocnotes.data.ErrorCategory
 import eu.ocnotes.data.OCnotesException
 import eu.ocnotes.data.OCnotesRepository
+import eu.ocnotes.data.SyncResultDto
 
 /**
  * Une passe de synchronisation, exécutée par WorkManager.
@@ -46,7 +47,7 @@ class SyncWorker(
         if (!repository.ensureSession()) return Result.success()
 
         return try {
-            val report = repository.sync()
+            val report = passeAvecRenouvellement(repository)
 
             if (report.conflicts.isNotEmpty()) {
                 container.syncNotifier.notifyConflicts(report.conflicts)
@@ -96,6 +97,31 @@ class SyncWorker(
             }
             Result.failure()
         }
+    }
+
+    /**
+     * Une passe, rejouée une fois si le serveur refuse le jeton et qu'un
+     * renouvellement forcé OIDC en obtient un neuf. Un access token peut être
+     * refusé avant son échéance (révocation, IdP redémarré) alors que le
+     * refresh token reste bon : sans ce second essai, l'utilisateur était
+     * renvoyé à l'écran de connexion pour rien. Un refus qui persiste suit le
+     * chemin habituel ; en App Token, rien n'est rejoué.
+     */
+    private suspend fun passeAvecRenouvellement(repository: OCnotesRepository): SyncResultDto {
+        val premiere = try {
+            repository.sync()
+        } catch (e: OCnotesException) {
+            if (e.category != ErrorCategory.AUTH || !repository.renouvelerApresRefus()) throw e
+            Log.i(TAG, "jeton refusé puis renouvelé : passe rejouée")
+            return repository.sync()
+        }
+        if (premiere.hasError && premiere.categorieErreur == ErrorCategory.AUTH &&
+            repository.renouvelerApresRefus()
+        ) {
+            Log.i(TAG, "jeton refusé puis renouvelé : passe rejouée")
+            return repository.sync()
+        }
+        return premiere
     }
 
     private companion object {

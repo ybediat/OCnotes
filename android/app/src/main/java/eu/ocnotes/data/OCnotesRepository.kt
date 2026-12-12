@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import eu.ocnotes.data.auth.OidcManager
+import eu.ocnotes.data.auth.renouvellementRefuse
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -320,7 +321,7 @@ class OCnotesRepository(
         val token = appToken.trim()
         call { it.connect(serverUrl.trim(), username.trim(), token) }
         refuserDoublon()
-        tokenStore.saveAppToken(token)
+        enregistrerSecret { tokenStore.saveAppToken(token) }
         enregistrerCompte()
         sessionOpen = true
         _sessionValidee.value = true
@@ -359,6 +360,25 @@ class OCnotesRepository(
     }
 
     /**
+     * Écrit le secret d'une connexion validée. Le Keystore et les préférences
+     * lèvent des exceptions hors de [OCnotesException] (ProviderException,
+     * IllegalStateException) : non converties, elles traversaient l'écran de
+     * connexion et faisaient planter l'application.
+     */
+    private suspend inline fun enregistrerSecret(crossinline ecriture: suspend () -> Unit) {
+        try {
+            ecriture()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OCnotesException) {
+            throw e
+        } catch (e: Exception) {
+            journal("secret non enregistré (${e.javaClass.simpleName})") // i18n-ok : trace de diagnostic
+            throw OCnotesException(ErrorCategory.LOCAL, CODE_STOCKAGE, e.javaClass.simpleName, e)
+        }
+    }
+
+    /**
      * Termine le parcours navigateur et ouvre le même espace qu'une session classique.
      *
      * [subject] est l'identifiant OIDC du compte, à ne pas confondre avec
@@ -373,7 +393,7 @@ class OCnotesRepository(
     ) {
         call { it.connectOIDC(serverUrl.trim(), subject, accessToken) }
         refuserDoublon()
-        tokenStore.saveOidcState(serializedState)
+        enregistrerSecret { tokenStore.saveOidcState(serializedState) }
         enregistrerCompte()
         sessionOpen = true
         _sessionValidee.value = true
@@ -402,7 +422,14 @@ class OCnotesRepository(
             }
         }
 
-        val current = state()
+        // Un cœur qui ne s'ouvre pas (NewApp en échec) levait ici, hors de
+        // tout `try`, et faisait planter le démarrage à chaque lancement.
+        val current = try {
+            state()
+        } catch (e: OCnotesException) {
+            journal("restore : état du cœur illisible (${e.category}/${e.code})") // i18n-ok : trace de diagnostic
+            return@withLock RestoreOutcome.AUCUNE_SESSION
+        }
         if (current.mode == AppMode.LOCAL) {
             // NewApp a déjà rouvert le Store persistant. Le mode local n'a ni
             // bibliothèque distante à monter, ni secret à récupérer. Il
@@ -492,15 +519,28 @@ class OCnotesRepository(
      * suivants repartent du serveur.
      */
     suspend fun validerSession(): ValidationSession {
-        val current = state()
-
         return try {
+            // Dans le `try` : un cœur illisible vaut « pas de verdict », pas un plantage.
+            val current = state()
             if (current.authMode == AuthMode.OIDC) {
-                val token = refreshOidcToken(allowStaleOnFailure = false, force = true)
+                // Sans forcer : un access token encore valide suffit à la
+                // validation, le renouvellement n'a lieu que s'il est dû.
+                // Le refus du serveur, plus bas, est le seul cas qui force.
+                val token = refreshOidcToken(allowStaleOnFailure = false)
                     ?: return ValidationSession.TOKEN_REFUSE.also {
                         journal("validation : aucun état OIDC à renouveler") // i18n-ok : trace de diagnostic
                     }
-                call { it.connectOIDC(current.serverUrl, current.username, token) }
+                try {
+                    call { it.connectOIDC(current.serverUrl, current.username, token) }
+                } catch (e: OCnotesException) {
+                    if (!e.isAuth) throw e
+                    // Jeton refusé avant son échéance (révoqué, IdP
+                    // redémarré) : un renouvellement forcé peut encore
+                    // sauver la session. Son refus, lui, est définitif.
+                    journal("validation : jeton refusé, renouvellement forcé") // i18n-ok : trace de diagnostic
+                    val neuf = refreshOidcToken(allowStaleOnFailure = false, force = true) ?: throw e
+                    call { it.connectOIDC(current.serverUrl, current.username, neuf) }
+                }
             } else {
                 val token = tokenStore.appToken()
                     ?: return ValidationSession.TOKEN_REFUSE.also {
@@ -529,6 +569,26 @@ class OCnotesRepository(
     }
 
     /**
+     * Après un refus `AUTH` du serveur : en OIDC, tente un renouvellement
+     * forcé. Vrai si un nouvel access token a été obtenu et poussé au cœur :
+     * l'appelant peut alors rejouer son geste une fois avant de déclarer la
+     * session perdue. Toujours faux en App Token, qu'aucun renouvellement ne
+     * répare.
+     */
+    suspend fun renouvelerApresRefus(): Boolean = try {
+        if (state().authMode != AuthMode.OIDC) {
+            false
+        } else {
+            journal("refus du serveur : renouvellement forcé") // i18n-ok : trace de diagnostic
+            refreshOidcToken(allowStaleOnFailure = false, force = true) != null
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: OCnotesException) {
+        false
+    }
+
+    /**
      * Garantit que la bibliothèque est montée, sans propager d'échec.
      *
      * Forme adaptée aux tâches de fond. Elle ne passe pas par `Connect` : la
@@ -553,9 +613,22 @@ class OCnotesRepository(
     suspend fun disconnect() {
         operationMutex.withLock {
             journal("déconnexion demandée") // i18n-ok : trace de diagnostic
+            // Lu avant l'effacement, pour la révocation. Illisible : tant pis,
+            // la déconnexion locale passe avant tout.
+            val etatOidc = try {
+                tokenStore.oidcState()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             call { it.disconnect() }
-            tokenStore.clear()
-            accountRegistry.recordDisconnected(accountId)
+            // Le cœur est vidé : à partir d'ici, plus rien ne doit faire
+            // échouer la déconnexion. Un Keystore ou un registre en panne
+            // laissait l'appli planter, secret en place et tiroir périmé.
+            etatOidc?.let { oidcManager.revoquer(it) }
+            bestEffortLocalCleanup { tokenStore.clear() }
+            bestEffortLocalCleanup { accountRegistry.recordDisconnected(accountId) }
             sessionOpen = false
             oidcTokenPousseAuCoeur = null
             _sessionValidee.value = false
@@ -839,18 +912,31 @@ class OCnotesRepository(
                 oidcManager.accessTokenIfFresh(courant)?.let { return@withLock pousserAuCoeur(it) }
             }
             try {
-                val fresh = oidcManager.freshToken(courant)
+                val fresh = oidcManager.freshToken(courant, forcer = force)
                 if (fresh.serializedState != courant) tokenStore.saveOidcState(fresh.serializedState)
                 pousserAuCoeur(fresh.accessToken)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 journal("renouvellement du jeton échoué (${descriptionRenouvellement(t)}, force=$force, tolérant=$allowStaleOnFailure)") // i18n-ok : trace de diagnostic
-                if (!allowStaleOnFailure) throw OCnotesException.from(t)
+                if (!allowStaleOnFailure) throw exceptionRenouvellement(t)
                 oidcManager.lastAccessToken(courant)?.let { pousserAuCoeur(it) }
             }
         }
     }
+
+    /**
+     * Un refus de l'IdP (refresh token expiré ou révoqué) devient une erreur
+     * `AUTH` : il faut se reconnecter. Classé `LOCAL` par [OCnotesException.from],
+     * il faisait conclure « hors ligne » au démarrage. Une panne réseau garde
+     * son classement d'avant.
+     */
+    private fun exceptionRenouvellement(t: Throwable): OCnotesException =
+        if (t is AuthorizationException && renouvellementRefuse(t.type, t.error)) {
+            OCnotesException(ErrorCategory.AUTH, CODE_AUTH, t.error.orEmpty(), t)
+        } else {
+            OCnotesException.from(t)
+        }
 
     /**
      * Ni message ni URL : le type d'exception et, pour AppAuth, le couple
@@ -1101,5 +1187,8 @@ class OCnotesRepository(
 
     private companion object {
         const val TAG = "OCnotesSession"
+        /** Codes du cœur Go, repris pour les erreurs nées côté Android. */
+        const val CODE_AUTH = "AUTH"
+        const val CODE_STOCKAGE = "STORAGE_IO"
     }
 }

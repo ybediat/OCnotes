@@ -10,6 +10,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import eu.ocnotes.AppContainer
 import eu.ocnotes.data.AppMode
+import eu.ocnotes.data.AppStateDto
+import eu.ocnotes.data.AuthMode
 import eu.ocnotes.data.CompteDejaPresentException
 import eu.ocnotes.data.ConversionVersCompteExistantException
 import eu.ocnotes.data.ErrorCategory
@@ -108,7 +110,8 @@ class LoginViewModel(
             _uiState.update {
                 it.copy(
                     serverUrl = it.serverUrl.ifBlank { etat?.serverUrl.orEmpty() },
-                    username = it.username.ifBlank { etat?.username.orEmpty() },
+                    // Jamais le subject OIDC : voir nomPreRempli.
+                    username = it.username.ifBlank { nomPreRempli(etat) },
                     appToken = it.appToken.ifBlank { token.orEmpty() },
                     depuisModeLocal = etat?.mode == AppMode.LOCAL,
                     serveurEnregistre = etat?.mode == AppMode.SERVER,
@@ -190,7 +193,17 @@ class LoginViewModel(
         viewModelScope.launch {
             try {
                 serveurOidcEnCours = etat.serverUrl
-                val demande = oidcManager.authorizationRequest(etat.serverUrl)
+                // Lu au moment du geste : l'état chargé à l'ouverture de
+                // l'écran a pu changer depuis (déconnexion, autre profil).
+                val actuel = try {
+                    repository.state()
+                } catch (_: OCnotesException) {
+                    null
+                }
+                val demande = oidcManager.authorizationRequest(
+                    etat.serverUrl,
+                    forcerSaisie = saisieIdentifiantsImposee(actuel),
+                )
                 if (demande.hotesEtrangers.isEmpty()) {
                     _ouvrirNavigateurOidc.emit(demande.intent)
                 } else {
@@ -348,3 +361,25 @@ internal suspend fun demarrerProfilLocal(
     demarrer()
     if (nom != null) nommer(nom)
 }
+
+/** Mode d'authentification comparé après normalisation (casse, blancs). */
+private fun estOidc(etat: AppStateDto): Boolean = etat.authMode.trim().lowercase() == AuthMode.OIDC
+
+/**
+ * Nom d'utilisateur à pré-remplir dans le formulaire App Token. Vide pour une
+ * session OIDC : `username` y est le subject, un identifiant opaque que
+ * l'utilisateur ne reconnaîtrait pas, et qu'il enverrait comme login s'il
+ * passait ensuite par un App Token.
+ */
+internal fun nomPreRempli(etat: AppStateDto?): String =
+    if (etat == null || estOidc(etat)) "" else etat.username.trim()
+
+/**
+ * Vrai si l'IdP doit redemander les identifiants (`prompt=login`) au lieu de
+ * rouvrir la session du navigateur. Seule exception : la reconnexion d'un
+ * profil déjà lié à une session OIDC de ce serveur (jeton expiré), où le même
+ * compte est attendu. Profil neuf, déconnecté, local ou en App Token : on
+ * veut pouvoir choisir un autre compte que celui du navigateur.
+ */
+internal fun saisieIdentifiantsImposee(etat: AppStateDto?): Boolean =
+    etat == null || etat.serverUrl.isBlank() || !estOidc(etat)

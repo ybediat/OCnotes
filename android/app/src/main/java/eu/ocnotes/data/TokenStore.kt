@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -108,6 +109,12 @@ class TokenStore(
             // Base64 ou format de donnée malformé : même comportement sûr.
             discardUnreadableToken()
             null
+        } catch (_: ProviderException) {
+            // Keystore momentanément indisponible (hors de la hiérarchie
+            // GeneralSecurityException) : rien n'est effacé, le secret peut
+            // redevenir lisible au lancement suivant. Laissée filer, elle
+            // faisait planter le démarrage.
+            null
         }
     }
 
@@ -129,6 +136,9 @@ class TokenStore(
             null
         } catch (_: IllegalArgumentException) {
             discardUnreadableToken()
+            null
+        } catch (_: ProviderException) {
+            // Même règle que pour l'App Token : indisponible n'est pas illisible.
             null
         }
     }
