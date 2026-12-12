@@ -10,12 +10,15 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import eu.ocnotes.AppContainer
 import eu.ocnotes.data.AppMode
+import eu.ocnotes.data.AppStateDto
+import eu.ocnotes.data.AuthMode
 import eu.ocnotes.data.CompteDejaPresentException
 import eu.ocnotes.data.ConversionVersCompteExistantException
 import eu.ocnotes.data.ErrorCategory
 import eu.ocnotes.data.OCnotesException
 import eu.ocnotes.data.OCnotesRepository
 import eu.ocnotes.data.TokenStore
+import eu.ocnotes.data.auth.OidcConnexion
 import eu.ocnotes.data.auth.OidcManager
 import eu.ocnotes.ui.common.Texte
 import eu.ocnotes.ui.common.texte
@@ -72,6 +75,13 @@ data class LoginUiState(
             username.isNotBlank() &&
             appToken.isNotBlank()
 
+    /**
+     * Le bouton « navigateur » ne demande que l'adresse : grisé tant que le
+     * champ est vide ou ne contient que des blancs (espaces insécables
+     * compris, que `isBlank` reconnaît).
+     */
+    val peutOuvrirNavigateur: Boolean
+        get() = !enCours && serverUrl.isNotBlank()
 }
 
 class LoginViewModel(
@@ -97,6 +107,15 @@ class LoginViewModel(
      */
     private var intentEnAttente: Intent? = null
 
+    /**
+     * Vrai après une connexion par navigateur qui a ramené un autre compte que
+     * celui du profil : le navigateur garde la session de ce compte (ajouté
+     * ailleurs, par exemple), et la relance sans `prompt=login` le
+     * ramènerait en silence. La tentative suivante redemande donc les
+     * identifiants.
+     */
+    private var saisieImposeeApresRefus = false
+
     init {
         // Repré-remplissage : après un token expiré ou un démarrage hors
         // connexion, l'utilisateur ne doit pas ressaisir l'URL et son login.
@@ -108,7 +127,8 @@ class LoginViewModel(
             _uiState.update {
                 it.copy(
                     serverUrl = it.serverUrl.ifBlank { etat?.serverUrl.orEmpty() },
-                    username = it.username.ifBlank { etat?.username.orEmpty() },
+                    // Jamais le subject OIDC : voir nomPreRempli.
+                    username = it.username.ifBlank { nomPreRempli(etat) },
                     appToken = it.appToken.ifBlank { token.orEmpty() },
                     depuisModeLocal = etat?.mode == AppMode.LOCAL,
                     serveurEnregistre = etat?.mode == AppMode.SERVER,
@@ -190,7 +210,17 @@ class LoginViewModel(
         viewModelScope.launch {
             try {
                 serveurOidcEnCours = etat.serverUrl
-                val demande = oidcManager.authorizationRequest(etat.serverUrl)
+                // Lu au moment du geste : l'état chargé à l'ouverture de
+                // l'écran a pu changer depuis (déconnexion, autre profil).
+                val actuel = try {
+                    repository.state()
+                } catch (_: OCnotesException) {
+                    null
+                }
+                val demande = oidcManager.authorizationRequest(
+                    etat.serverUrl,
+                    forcerSaisie = saisieImposeeApresRefus || saisieIdentifiantsImposee(actuel),
+                )
                 if (demande.hotesEtrangers.isEmpty()) {
                     _ouvrirNavigateurOidc.emit(demande.intent)
                 } else {
@@ -237,8 +267,10 @@ class LoginViewModel(
         }
 
         viewModelScope.launch {
+            // Gardée hors du `try` : en cas de refus, ses jetons sont révoqués.
+            var connexion: OidcConnexion? = null
             try {
-                val connexion = oidcManager.finishAuthorization(data)
+                connexion = oidcManager.finishAuthorization(data)
                 repository.connectOidc(
                     serverUrl = server,
                     subject = connexion.accountId,
@@ -263,6 +295,21 @@ class LoginViewModel(
             } catch (e: CompteDejaPresentException) {
                 _uiState.update { it.copy(enCours = false) }
                 surCompteDejaPresent(e)
+            } catch (e: OCnotesException) {
+                if (estRefusAutreCompte(e)) {
+                    // Session d'un compte dont ce profil ne veut pas : on ne
+                    // la garde pas côté IdP, et la relance redemandera les
+                    // identifiants au lieu de rouvrir ce même compte.
+                    saisieImposeeApresRefus = true
+                    connexion?.let { oidcManager.revoquerEnArrierePlan(it.serializedState) }
+                    _uiState.update {
+                        it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_autre_compte))
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_erreur))
+                    }
+                }
             } catch (_: Throwable) {
                 _uiState.update {
                     it.copy(enCours = false, erreur = Texte.de(eu.ocnotes.R.string.login_oidc_erreur))
@@ -348,3 +395,32 @@ internal suspend fun demarrerProfilLocal(
     demarrer()
     if (nom != null) nommer(nom)
 }
+
+/** Mode d'authentification comparé après normalisation (casse, blancs). */
+private fun estOidc(etat: AppStateDto): Boolean = etat.authMode.trim().lowercase() == AuthMode.OIDC
+
+/**
+ * Nom d'utilisateur à pré-remplir dans le formulaire App Token. Vide pour une
+ * session OIDC : `username` y est le subject, un identifiant opaque que
+ * l'utilisateur ne reconnaîtrait pas, et qu'il enverrait comme login s'il
+ * passait ensuite par un App Token.
+ */
+internal fun nomPreRempli(etat: AppStateDto?): String =
+    if (etat == null || estOidc(etat)) "" else etat.username.trim()
+
+/**
+ * Vrai si l'IdP doit redemander les identifiants (`prompt=login`) au lieu de
+ * rouvrir la session du navigateur. Seule exception : la reconnexion d'un
+ * profil déjà lié à une session OIDC de ce serveur (jeton expiré), où le même
+ * compte est attendu. Profil neuf, déconnecté, local ou en App Token : on
+ * veut pouvoir choisir un autre compte que celui du navigateur.
+ */
+internal fun saisieIdentifiantsImposee(etat: AppStateDto?): Boolean =
+    etat == null || etat.serverUrl.isBlank() || !estOidc(etat)
+
+/** Code du cœur Go quand l'identité ne correspond pas au profil (`CodeAccountMismatch`). */
+private const val CODE_COMPTE_DIFFERENT = "ACCOUNT_MISMATCH"
+
+/** Vrai si le cœur a refusé la connexion parce qu'elle ouvre un autre compte que celui du profil. */
+internal fun estRefusAutreCompte(e: OCnotesException): Boolean =
+    e.code.trim().uppercase() == CODE_COMPTE_DIFFERENT

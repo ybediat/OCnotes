@@ -26,6 +26,7 @@ import eu.ocnotes.ui.common.Texte
 import eu.ocnotes.ui.common.texte
 import eu.ocnotes.sync.SyncNotifier
 import eu.ocnotes.sync.SyncScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -200,6 +201,12 @@ class SettingsViewModel(
                 _uiState.update { it.copy(deconnecte = true) }
             } catch (e: OCnotesException) {
                 _uiState.update { it.copy(erreur = e.texte()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Garde-fou : une exception hors OCnotesException, laissée
+                // filer, tuait l'application au milieu de la déconnexion.
+                _uiState.update { it.copy(erreur = Texte.de(R.string.err_stockage)) }
             }
         }
     }

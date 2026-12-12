@@ -140,6 +140,7 @@
     <string name="login_oidc_aide">Experimental — requires a server configured for OCnotes.</string>
     <string name="login_oidc_annulee">Browser sign-in was cancelled.</string>
     <string name="login_oidc_erreur">Browser sign-in did not complete. Check that this server allows OCnotes.</string>
+    <string name="login_oidc_autre_compte">The browser signed in with a different account than this profile. Try again: you will be asked for your credentials.</string>
     <string name="login_idp_titre">Sign in on another site</string>
     <string name="login_idp_intro">The server %1$s is sending you to sign in on:</string>
     <string name="login_idp_avertissement">The resulting token will then be handed to %1$s. Only continue if you recognise this site as your organisation\'s identity provider and you trust this server.</string>

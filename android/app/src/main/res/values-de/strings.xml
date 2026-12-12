@@ -121,6 +121,7 @@
     <string name="login_oidc_aide">Experimentell — erfordert einen für OCnotes konfigurierten Server.</string>
     <string name="login_oidc_annulee">Browser-Anmeldung wurde abgebrochen.</string>
     <string name="login_oidc_erreur">Die Browser-Anmeldung war nicht erfolgreich. Prüfen Sie, ob dieser Server OCnotes erlaubt.</string>
+    <string name="login_oidc_autre_compte">Der Browser hat ein anderes Konto als das dieses Profils geöffnet. Versuchen Sie es erneut: Ihre Anmeldedaten werden abgefragt.</string>
     <string name="login_idp_titre">Anmeldung auf einer anderen Website</string>
     <string name="login_idp_intro">Der Server %1$s leitet Sie zur Anmeldung weiter an:</string>
     <string name="login_idp_avertissement">Das erhaltene Token wird anschließend an %1$s übergeben. Fahren Sie nur fort, wenn Sie diese Website als Identitätsanbieter Ihrer Organisation erkennen und diesem Server vertrauen.</string>
