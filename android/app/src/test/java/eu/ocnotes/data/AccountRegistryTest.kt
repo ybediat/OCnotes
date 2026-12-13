@@ -370,4 +370,65 @@ class AccountRegistryTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `une suppression interrompue apres le registre est terminee au lancement suivant`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-suppression").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            val premier = registry.active.id
+            val second = registry.createAndActivate()
+            registry.profileDir(second.id).resolve("cache/notes").mkdirs()
+            registry.profileDir(second.id).resolve("cache/notes/local-1.md").writeText("secret")
+
+            // Appli tuée après le retrait du registre, avant l'effacement.
+            registry.marquerSuppression(second.id)
+            registry.remove(second.id)
+
+            val relu = AccountRegistry(root)
+            assertEquals(listOf(second.id), relu.suppressionsInachevees())
+            assertTrue(relu.effacerDossierSupprime(second.id))
+            assertFalse(root.resolve("accounts/${second.id}").exists())
+            assertTrue(relu.suppressionsInachevees().isEmpty())
+            assertEquals(premier, relu.active.id)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `un registre reconstruit ne fait pas revenir un profil supprime`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-resurrection").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            val premier = registry.active.id
+            val second = registry.createAndActivate()
+            registry.marquerSuppression(second.id)
+            registry.remove(second.id)
+            root.resolve("accounts.json").writeText("{illisible")
+
+            val relu = AccountRegistry(root)
+            assertEquals(listOf(premier), relu.accounts.map { it.id })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `un dossier absent du registre sans marqueur n est jamais efface`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-restauration").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            // Restauration de sauvegarde pas encore inscrite au registre.
+            val id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+            root.resolve("accounts/$id/cache").mkdirs()
+
+            assertTrue(registry.suppressionsInachevees().isEmpty())
+            assertFalse(registry.effacerDossierSupprime(registry.active.id))
+            assertTrue(registry.profileDir().isDirectory)
+            assertTrue(root.resolve("accounts/$id/cache").isDirectory)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -1929,7 +1929,7 @@ func (a *App) CreateNoteJSON(dir, name, content string) (string, error) {
 	ctx, cancel := a.ctx()
 	defer cancel()
 
-	note, err := lib.Create(ctx, dir, name, []byte(content))
+	note, err := lib.Create(ctx, dir, a.nomSansEquivalent(dir, name), []byte(content))
 	if err == nil {
 		if err := a.cache.Accept(note.Path, []byte(content), note.ETag); err != nil {
 			return "", err
@@ -1959,7 +1959,7 @@ func (a *App) CreateNoteJSON(dir, name, content string) (string, error) {
 // rattrape — la note distante est préservée et la version locale conservée à
 // côté. En mode local la question ne se pose pas, le cache sait tout.
 func (a *App) createNoteLocal(dir, name, content string) (string, error) {
-	name = notes.WithExtension(strings.TrimSpace(name))
+	name = notes.WithExtension(notes.NomSaisi(name))
 	if err := notes.ValidateName(name); err != nil {
 		return "", err
 	}
@@ -1975,6 +1975,34 @@ func (a *App) createNoteLocal(dir, name, content string) (string, error) {
 		Name:    available,
 		Display: notes.DisplayName(available),
 	})
+}
+
+// nomSansEquivalent rend le nom à donner à une note créée en ligne : name,
+// ou « name (2) », « name (3) »… tant que le cache connaît une note qui
+// s'affiche pareil mais s'écrit autrement en Unicode (voir
+// store.OccupeEquivalent). Le serveur ajoute ensuite son propre suffixe si
+// le nom exact est pris : il ne voit que celui-là.
+func (a *App) nomSansEquivalent(dir, name string) string {
+	name = notes.WithExtension(notes.NomSaisi(name))
+	dir = notes.CleanPath(dir)
+	ext := path.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	candidat := name
+	for n := 2; a.cache.OccupeEquivalent(path.Join(dir, candidat), ""); n++ {
+		candidat = fmt.Sprintf("%s (%d)%s", base, n, ext)
+	}
+	return candidat
+}
+
+// refuserEquivalent refuse un renommage, un déplacement ou une création de
+// dossier en ligne vers un chemin que le cache connaît sous une autre
+// écriture Unicode : le serveur l'accepterait, et deux éléments au nom
+// identique s'afficheraient côte à côte. sauf est la source du geste.
+func (a *App) refuserEquivalent(cible, sauf string) error {
+	if a.cache.OccupeEquivalent(cible, sauf) {
+		return fmt.Errorf("mobile: [%s] %s existe déjà", store.CodeTargetExists, cible)
+	}
+	return nil
 }
 
 // CreateFolderJSON crée un sous-dossier.
@@ -1994,6 +2022,9 @@ func (a *App) CreateFolderJSON(dir, name string) (string, error) {
 	ctx, cancel := a.ctx()
 	defer cancel()
 
+	if err := a.refuserEquivalent(path.Join(notes.CleanPath(dir), notes.NomSaisi(name)), ""); err != nil {
+		return "", err
+	}
 	folder, err := lib.CreateFolder(ctx, dir, name)
 	if err == nil {
 		if err := a.cache.RememberFolder(folder.Path); err != nil {
@@ -2015,7 +2046,7 @@ func (a *App) CreateFolderJSON(dir, name string) (string, error) {
 // EnsureFolder inscrit une création en file, ce qu'il faut hors connexion et
 // qui ne coûte rien en mode local, où la file n'accepte plus rien.
 func (a *App) createFolderLocal(dir, name string) (string, error) {
-	name = strings.TrimSpace(name)
+	name = notes.NomSaisi(name)
 	if err := notes.ValidateName(name); err != nil {
 		return "", err
 	}
@@ -2043,6 +2074,11 @@ func (a *App) Rename(itemPath, newName string) (string, error) {
 	ctx, cancel := a.ctx()
 	defer cancel()
 
+	if cible, err := notes.ResolveRename(itemPath, newName); err == nil {
+		if err := a.refuserEquivalent(cible, notes.CleanPath(itemPath)); err != nil {
+			return "", err
+		}
+	}
 	newPath, err := lib.Rename(ctx, itemPath, newName)
 	if err == nil {
 		// Le cache suit, sans rien remettre en file : le serveur est déjà à
@@ -2104,6 +2140,11 @@ func (a *App) Move(itemPath, targetDir string) (string, error) {
 	ctx, cancel := a.ctx()
 	defer cancel()
 
+	if cible, err := notes.ResolveMove(itemPath, targetDir); err == nil {
+		if err := a.refuserEquivalent(cible, notes.CleanPath(itemPath)); err != nil {
+			return "", err
+		}
+	}
 	newPath, err := lib.Move(ctx, itemPath, targetDir)
 	if err == nil {
 		// Le cache suit, sans rien remettre en file : le serveur est déjà à
@@ -2206,7 +2247,7 @@ func (a *App) CopyJSON(itemPath, targetDir string) (string, error) {
 	ctx, cancel := a.ctx()
 	defer cancel()
 
-	note, err := lib.Create(ctx, targetDir, name, content)
+	note, err := lib.Create(ctx, targetDir, a.nomSansEquivalent(targetDir, name), content)
 	if err == nil {
 		// Le cache adopte la copie tout de suite : elle s'affiche et s'ouvre
 		// sans attendre le prochain listing, comme une note fraîchement créée.

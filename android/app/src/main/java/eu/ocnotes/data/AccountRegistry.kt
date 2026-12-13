@@ -233,6 +233,63 @@ class AccountRegistry(private val filesDir: File) {
         removeLocked(id)
     }
 
+    /**
+     * Marque le dossier d'un profil comme « à supprimer », juste avant de le
+     * retirer du registre.
+     *
+     * Sans ce marqueur, un profil retiré du registre dont le dossier n'avait
+     * pas encore été effacé — appli tuée entre les deux, effacement en échec —
+     * laissait ses notes sur l'appareil pour toujours, et une reconstruction du
+     * registre le faisait revenir. Le marqueur dit qu'on peut finir le travail
+     * au lancement suivant ([suppressionsInachevees]). Un dossier sans marqueur
+     * absent du registre n'est jamais effacé : ce peut être une restauration
+     * de sauvegarde pas encore inscrite.
+     */
+    suspend fun marquerSuppression(id: String) = withContext(Dispatchers.IO) {
+        writeAtomically(File(profileDir(id), DELETION_MARKER), id)
+    }
+
+    /** Retire le marqueur posé par [marquerSuppression] : la suppression n'a pas eu lieu. */
+    suspend fun annulerSuppression(id: String) = withContext(Dispatchers.IO) {
+        File(profileDir(id), DELETION_MARKER).delete()
+        Unit
+    }
+
+    /**
+     * Profils dont la suppression a commencé sans finir : dossier marqué
+     * ([marquerSuppression]) et absent du registre.
+     */
+    fun suppressionsInachevees(): List<String> =
+        File(filesDir, ACCOUNTS_DIR).listFiles()
+            ?.filter { dossier ->
+                dossier.isDirectory && isProfileId(dossier.name) &&
+                    File(dossier, DELETION_MARKER).isFile &&
+                    accounts.none { it.id == dossier.name }
+            }
+            ?.map { it.name }
+            .orEmpty()
+
+    /**
+     * Efface le dossier d'un profil retiré du registre et renvoie vrai si tout
+     * est parti.
+     *
+     * Le marqueur part en dernier : un effacement interrompu ou en échec
+     * laisse un dossier encore marqué, que le lancement suivant reprendra.
+     * Refusé pour un profil encore inscrit au registre.
+     */
+    suspend fun effacerDossierSupprime(id: String): Boolean = withContext(Dispatchers.IO) {
+        if (accounts.any { it.id == id }) return@withContext false
+        val dossier = profileDir(id)
+        if (!dossier.exists()) return@withContext true
+        dossier.listFiles()
+            ?.filter { it.name != DELETION_MARKER }
+            ?.forEach { it.deleteRecursively() }
+        val reste = dossier.listFiles()?.filter { it.name != DELETION_MARKER }.orEmpty()
+        if (reste.isNotEmpty()) return@withContext false
+        File(dossier, DELETION_MARKER).delete()
+        dossier.delete() || !dossier.exists()
+    }
+
     @Synchronized
     private fun updateAccount(id: String, transform: (AccountProfile) -> AccountProfile) {
         val current = accounts.firstOrNull { it.id == id }
@@ -351,8 +408,10 @@ class AccountRegistry(private val filesDir: File) {
      */
     private fun rebuildRegistry(file: File): LoadedRegistry {
         runCatching { file.copyTo(File(filesDir, "$REGISTRY_FILE$UNREADABLE_SUFFIX"), overwrite = true) }
+        // Un dossier marqué « à supprimer » n'est plus un profil : le
+        // reprendre ferait revenir un compte que l'utilisateur a supprimé.
         val directories = File(filesDir, ACCOUNTS_DIR).listFiles()
-            ?.filter { it.isDirectory && isProfileId(it.name) }
+            ?.filter { it.isDirectory && isProfileId(it.name) && !File(it, DELETION_MARKER).exists() }
             ?.takeIf { it.isNotEmpty() }
             ?: return migrateOrCreate()
         val profiles = directories.map { profileFromConfig(it.name, File(it, CONFIG_FILE)) }
@@ -481,6 +540,7 @@ class AccountRegistry(private val filesDir: File) {
         const val UNREADABLE_SUFFIX = ".illisible"
         const val ACCOUNTS_DIR = "accounts"
         const val MIGRATION_MARKER = "migration.pending"
+        const val DELETION_MARKER = "suppression.demandee"
         const val CONFIG_FILE = "config.json"
         const val CACHE_DIR = "cache"
         const val KIND_LOCAL = "local"

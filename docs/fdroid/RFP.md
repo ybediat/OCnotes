@@ -90,8 +90,8 @@ the Gradle wrapper JAR, validated against the official Gradle distribution
 registry by CI on every run
 (`gradle/actions/wrapper-validation`).
 
-**Dependencies** are AndroidX, Kotlin, kotlinx.serialization, WorkManager and
-goldmark (MIT). No Google Play Services, no
+**Dependencies** are AndroidX, Kotlin, kotlinx.serialization, WorkManager,
+goldmark (MIT) and golang.org/x/text (BSD-3-Clause). No Google Play Services, no
 Firebase, no analytics, no ad SDK, no remote crash reporter. A single sanitized
 crash report may remain in the app's private cache until the user deletes or
 explicitly shares it; it is never uploaded automatically. It holds exception

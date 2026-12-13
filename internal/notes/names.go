@@ -7,7 +7,22 @@ import (
 	"path"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
+
+// NomSaisi prépare un nom choisi par l'utilisateur : espaces de bord retirés
+// et forme Unicode NFC.
+//
+// Un même « é » peut s'écrire d'un seul caractère (NFC, ce que tape un clavier
+// Android) ou d'un « e » suivi d'un accent combinant (NFD, ce qu'écrit souvent
+// un Mac). Les deux s'affichent pareil mais sont deux noms différents pour le
+// serveur et pour le cache : sans cette étape, on pouvait créer deux notes au
+// nom identique à l'écran. Les noms déjà présents ne sont pas touchés ; seuls
+// les noms neufs sont ramenés à une forme unique.
+func NomSaisi(name string) string {
+	return norm.NFC.String(strings.TrimSpace(name))
+}
 
 // Extension des notes gérées par l'application.
 const Extension = ".md"

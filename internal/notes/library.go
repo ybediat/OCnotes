@@ -259,7 +259,7 @@ func (l *Library) SaveNew(ctx context.Context, notePath string, content []byte) 
 // une note du même nom existe déjà : deux notes créées d'affilée depuis un
 // même titre ne doivent pas s'écraser silencieusement.
 func (l *Library) Create(ctx context.Context, dir, name string, content []byte) (Note, error) {
-	name = WithExtension(strings.TrimSpace(name))
+	name = WithExtension(NomSaisi(name))
 	if err := ValidateName(name); err != nil {
 		return Note{}, err
 	}
@@ -310,7 +310,7 @@ func (l *Library) availableName(ctx context.Context, dir, name string) (string, 
 
 // CreateFolder crée un sous-dossier.
 func (l *Library) CreateFolder(ctx context.Context, dir, name string) (Folder, error) {
-	name = strings.TrimSpace(name)
+	name = NomSaisi(name)
 	if err := ValidateName(name); err != nil {
 		return Folder{}, err
 	}
@@ -333,7 +333,7 @@ func (l *Library) CreateFolder(ctx context.Context, dir, name string) (Folder, e
 // Exposé pour que la façade puisse renommer hors connexion, où elle doit
 // aboutir au même chemin que le fera plus tard la synchronisation.
 func ResolveRename(itemPath, newName string) (string, error) {
-	newName = strings.TrimSpace(newName)
+	newName = NomSaisi(newName)
 	if IsNote(itemPath) {
 		newName = WithExtensionOf(itemPath, newName)
 	}

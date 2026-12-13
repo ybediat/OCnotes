@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // CodeStorageIO étiquette les pannes du support local : disque plein, cache
@@ -1250,7 +1252,7 @@ func (s *Store) renameLocked(from, to string, enqueue, refuseTaken bool) error {
 	if enqueue && s.folders[from] {
 		return fmt.Errorf("store: [STRUCTURAL_OFFLINE_FOLDER] déplacement différé du dossier %s refusé", from)
 	}
-	if refuseTaken && s.takenLocked(to) {
+	if refuseTaken && s.occupeLocked(to, from, false) {
 		return fmt.Errorf("store: [%s] %s existe déjà", CodeTargetExists, to)
 	}
 
@@ -1347,23 +1349,74 @@ func (s *Store) dequeueWritesUnderLocked(base string) []string {
 // takenLocked dit si le cache connaît déjà quelque chose à ce chemin : une
 // note détenue ou seulement inventoriée, un dossier retenu, ou un dossier
 // implicite — le parent d'une note, que rien n'a inscrit comme dossier.
+//
+// La comparaison se fait en forme Unicode NFC : « café » écrit d'un seul
+// caractère et « café » écrit avec un accent combinant s'affichent pareil, et
+// les laisser coexister donnait deux notes au nom identique à l'écran.
 func (s *Store) takenLocked(chemin string) bool {
+	return s.occupeLocked(chemin, "", false)
+}
+
+// occupeLocked est takenLocked avec deux réglages :
+//
+//   - sauf : un chemin dont la descendance est ignorée, "" pour aucun. Un
+//     renommage ne doit pas buter sur sa propre source, sans quoi renommer
+//     « café » (NFD) en « café » (NFC) pour le corriger serait refusé ;
+//   - seulementEquivalent : ne compter que les chemins équivalents mais
+//     écrits autrement. Le serveur, lui, voit déjà les chemins identiques ;
+//     c'est la seule chose qu'il ne voit pas.
+func (s *Store) occupeLocked(chemin, sauf string, seulementEquivalent bool) bool {
+	cle := cleNom(chemin)
+	occupe := func(p string) bool {
+		if sauf != "" {
+			if _, ok := sousChemin(p, sauf); ok {
+				return false
+			}
+		}
+		if _, ok := sousChemin(cleNom(p), cle); !ok {
+			return false
+		}
+		if seulementEquivalent {
+			_, identique := sousChemin(p, chemin)
+			return !identique
+		}
+		return true
+	}
 	for p := range s.entries {
-		if _, ok := sousChemin(p, chemin); ok {
+		if occupe(p) {
 			return true
 		}
 	}
 	for p := range s.known {
-		if _, ok := sousChemin(p, chemin); ok {
+		if occupe(p) {
 			return true
 		}
 	}
 	for d := range s.folders {
-		if _, ok := sousChemin(d, chemin); ok {
+		if occupe(d) {
 			return true
 		}
 	}
 	return false
+}
+
+// cleNom rend la forme de comparaison d'un chemin : NFC. Sans allocation pour
+// un chemin déjà en NFC, ce qui est le cas courant.
+func cleNom(chemin string) string {
+	return norm.NFC.String(chemin)
+}
+
+// OccupeEquivalent dit si le cache connaît, à un chemin qui s'affiche comme
+// celui-ci mais s'écrit autrement en Unicode, une note ou un dossier — hors
+// de la descendance de sauf ("" pour aucun).
+//
+// Les gestes faits en ligne s'en servent avant d'appeler le serveur : il
+// refuse un nom déjà pris, mais il accepte « café » (NFC) à côté de « café »
+// (NFD).
+func (s *Store) OccupeEquivalent(chemin, sauf string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.occupeLocked(chemin, sauf, true)
 }
 
 // EnsureFolder retient un dossier et inscrit sa création en file d'attente.
@@ -1381,6 +1434,11 @@ func (s *Store) EnsureFolder(dir string) error {
 		if detenue || connue {
 			return fmt.Errorf("store: [%s] une note occupe déjà %s", CodeTargetExists, chemin)
 		}
+	}
+	// Un dossier au même nom à l'écran, mais écrit autrement en Unicode, ferait
+	// un doublon visuel : refusé comme une cible occupée.
+	if s.occupeLocked(strings.Trim(dir, "/"), "", true) {
+		return fmt.Errorf("store: [%s] %s existe déjà", CodeTargetExists, dir)
 	}
 	s.rememberFolderLocked(dir)
 	s.enqueueLocked(Operation{Kind: OpMkdir, Path: dir})

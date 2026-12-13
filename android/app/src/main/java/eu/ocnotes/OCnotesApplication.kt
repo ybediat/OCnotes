@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -349,7 +348,16 @@ class AppContainer(
             supprime.repository.disconnect()
             runCatching { supprime.tokenStore.destroy() }
 
-            val suivant = accountRegistry.remove(id)
+            // Le marqueur précède le retrait du registre : si l'appli est tuée
+            // avant la fin de l'effacement, le lancement suivant le termine
+            // (terminerSuppressionsInachevees).
+            accountRegistry.marquerSuppression(id)
+            val suivant = try {
+                accountRegistry.remove(id)
+            } catch (e: Exception) {
+                runCatching { accountRegistry.annulerSuppression(id) }
+                throw e
+            }
             runtimes.remove(id)
             // Les épingles du profil désignent des chemins qui n'existent plus
             // nulle part. Leur fichier part avec le dossier du profil ; ceci
@@ -357,10 +365,24 @@ class AppContainer(
             preferencesAffichage.effacerEpingles(id)
             if (id == activeId) afficher(suivant)
 
-            val dossier = accountRegistry.profileDir(id)
-            withContext(Dispatchers.IO) { runCatching { dossier.deleteRecursively() } }
+            // Un échec ici n'est pas un échec de la suppression : le dossier
+            // reste marqué et sera effacé au lancement suivant.
+            runCatching { accountRegistry.effacerDossierSupprime(id) }
         }
         accountLocks.remove(id)
+    }
+
+    /**
+     * Termine les suppressions de profil interrompues : secret, clé Keystore
+     * et dossier d'un profil marqué « à supprimer » mais déjà retiré du
+     * registre. Appelé au lancement, avant que rien ne puisse ouvrir ces
+     * profils (ils ne sont plus au registre).
+     */
+    suspend fun terminerSuppressionsInachevees() {
+        accountRegistry.suppressionsInachevees().forEach { id ->
+            runCatching { TokenStore.effacerOrphelin(context, id) }
+            runCatching { accountRegistry.effacerDossierSupprime(id) }
+        }
     }
 
     /**
@@ -471,6 +493,7 @@ class OCnotesApplication : Application() {
         container = AppContainer(this, crashReporter)
         container.applicationScope.launch(Dispatchers.IO) {
             nettoyerPartagesExpires(container.dossierPartage)
+            container.terminerSuppressionsInachevees()
         }
         container.syncNotifier.ensureChannel()
         container.scheduleAllAccounts()
