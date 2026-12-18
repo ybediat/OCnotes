@@ -28,8 +28,8 @@ android {
         applicationId = "eu.ocnotes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.3.0"
+        versionCode = 13
+        versionName = "0.3.1"
         manifestPlaceholders["appAuthRedirectScheme"] = "eu.ocnotes"
 
         // Tests de bout en bout sur émulateur (src/androidTest), lancés par
