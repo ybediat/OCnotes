@@ -1,0 +1,7 @@
+Recherche plus fluide : les résultats restent affichés pendant la frappe et arrivent plus vite.
+
+Connexion plus fiable : un trousseau Android momentanément indisponible ne déconnecte plus, et changer de compte dans le navigateur est mieux géré.
+
+Réglages : le nom de l'utilisateur s'affiche à la place d'un identifiant technique.
+
+Stockage : une suppression ou un renommage interrompu est repris proprement, et les noms accentués écrits de deux façons ne se dédoublent plus.

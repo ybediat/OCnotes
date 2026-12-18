@@ -1,0 +1,7 @@
+Smoother search: results stay on screen while you type and arrive faster.
+
+More reliable sign-in: a briefly unavailable Android keystore no longer signs you out, and switching accounts in the browser is handled better.
+
+Settings: the user's name is shown instead of a technical identifier.
+
+Storage: an interrupted deletion or rename is resumed cleanly, and accented names written two different ways no longer show up twice.
