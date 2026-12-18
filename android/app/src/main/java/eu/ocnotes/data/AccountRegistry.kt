@@ -131,6 +131,12 @@ class AccountRegistry(private val filesDir: File) {
         active = registry.active
         accounts = registry.accounts
         accounts.forEach { profileDir(it.id).mkdirs() }
+        // Profils nommés avant que le nom ne soit aussi gardé dans leur
+        // dossier : on l'y recopie une fois, pour qu'une reconstruction du
+        // registre le retrouve.
+        accounts.filter { it.kind == KIND_LOCAL && it.displayName.isNotBlank() }
+            .filterNot { File(profileDir(it.id), NAME_FILE).isFile }
+            .forEach { runCatching { retenirNomLocal(it) } }
         mutableState = MutableStateFlow(AccountRegistryState(active, accounts))
     }
 
@@ -303,6 +309,44 @@ class AccountRegistry(private val filesDir: File) {
         accounts = updatedAccounts
         if (active.id == id) active = updated
         publishState()
+        if (updated.kind != current.kind || updated.displayName != current.displayName) {
+            // Le registre fait foi : un échec ici ne coûte que le nom, et
+            // seulement si le registre est un jour reconstruit.
+            runCatching { retenirNomLocal(updated) }
+        }
+    }
+
+    /**
+     * Garde le nom d'un profil local dans son propre dossier ([NAME_FILE]).
+     *
+     * `config.json` appartient au cœur Go et ne connaît pas ce nom, purement
+     * Android : sans cette copie, une reconstruction du registre rebaptisait
+     * le profil « Notes locales ». Un profil serveur ou sans nom n'en a pas,
+     * son nom vient de la session.
+     */
+    private fun retenirNomLocal(profile: AccountProfile) {
+        val fichier = File(profileDir(profile.id), NAME_FILE)
+        if (profile.kind == KIND_LOCAL && profile.displayName.isNotBlank()) {
+            writeAtomically(fichier, profile.displayName)
+        } else {
+            fichier.delete()
+        }
+    }
+
+    /**
+     * Nom retenu par [retenirNomLocal] pour le profil de ce dossier, vide si
+     * aucun. Lu comme une saisie : forme Unicode NFC, espaces insécables
+     * unifiés, bornes retirées, longueur limitée.
+     */
+    private fun nomLocalRetenu(dossier: File): String {
+        val fichier = File(dossier, NAME_FILE)
+        if (!fichier.isFile) return ""
+        val brut = runCatching { fichier.readText(Charsets.UTF_8) }.getOrNull() ?: return ""
+        return java.text.Normalizer.normalize(brut, java.text.Normalizer.Form.NFC)
+            .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .trim()
+            .take(MAX_NOM_LOCAL)
     }
 
     @Synchronized
@@ -414,7 +458,12 @@ class AccountRegistry(private val filesDir: File) {
             ?.filter { it.isDirectory && isProfileId(it.name) && !File(it, DELETION_MARKER).exists() }
             ?.takeIf { it.isNotEmpty() }
             ?: return migrateOrCreate()
-        val profiles = directories.map { profileFromConfig(it.name, File(it, CONFIG_FILE)) }
+        val profiles = directories.map { dossier ->
+            val profil = profileFromConfig(dossier.name, File(dossier, CONFIG_FILE))
+            // Le nom d'un profil local n'est pas dans config.json : il vit à
+            // côté, dans le dossier du profil (voir retenirNomLocal).
+            if (profil.kind == KIND_LOCAL) profil.copy(displayName = nomLocalRetenu(dossier)) else profil
+        }
         val activeDirectory = directories.maxByOrNull { File(it, CONFIG_FILE).lastModified() }
             ?: return migrateOrCreate()
         val active = profiles.first { it.id == activeDirectory.name }
@@ -542,6 +591,7 @@ class AccountRegistry(private val filesDir: File) {
         const val MIGRATION_MARKER = "migration.pending"
         const val DELETION_MARKER = "suppression.demandee"
         const val CONFIG_FILE = "config.json"
+        const val NAME_FILE = "nom.txt"
         const val CACHE_DIR = "cache"
         const val KIND_LOCAL = "local"
         const val KIND_SERVER = "server"
