@@ -249,12 +249,8 @@ func (s *Store) GoLocal() ([]string, error) {
 	// réparation du démarrage à chaque ouverture.
 	for chemin, e := range s.entries {
 		s.known[chemin] = &Known{Path: chemin, Size: e.Size, ModTime: e.LocalMod}
-		e.Dirty = false
-		e.Conflict = false
-		s.touchLocked(e)
 	}
-	s.conflicts = map[string]Conflict{}
-	s.queue = nil
+	s.oublierAttenteLocked()
 	s.indexed = true
 	s.localOnly = true
 	s.owner = ""
@@ -263,6 +259,19 @@ func (s *Store) GoLocal() ([]string, error) {
 	s.folderPermissions = map[string]string{}
 
 	return abandonnees, s.save()
+}
+
+// oublierAttenteLocked lève tout ce qui suppose un serveur à rejoindre : les
+// marques « en attente d'envoi », les conflits ouverts et la file. Partagé
+// par GoLocal et SetLocalOnly(true), qui font du cache le seul stockage.
+func (s *Store) oublierAttenteLocked() {
+	for _, e := range s.entries {
+		e.Dirty = false
+		e.Conflict = false
+		s.touchLocked(e)
+	}
+	s.conflicts = map[string]Conflict{}
+	s.queue = nil
 }
 
 // HasIndex dit si un inventaire a déjà été constitué.

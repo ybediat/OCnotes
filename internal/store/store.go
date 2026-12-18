@@ -203,7 +203,22 @@ type Store struct {
 	// accesPersiste date la dernière écriture de l'index faite pour garder
 	// les dates d'accès (voir noterAccesSansChangement).
 	accesPersiste time.Time
+
+	// suppressions liste les blobs mis de côté par dropLocked (suffixe
+	// deletingExt) en attendant que l'index qui les oublie soit écrit. Tant
+	// qu'il ne l'est pas, l'index sur le disque les désigne encore : effacer
+	// le blob trop tôt en ferait une note fantôme (voir save).
+	suppressions []string
 }
+
+// Suffixes des blobs mis de côté pendant un retrait. Le blob est renommé
+// avant que l'index ne soit écrit, puis effacé après : un arrêt entre les
+// deux laisse un fichier que repairBlobsLocked sait remettre en place (index
+// pas encore écrit) ou effacer (index écrit).
+const (
+	deletingExt = ".deleting"
+	evictingExt = ".evicting"
+)
 
 // persisted est la forme sérialisée de l'état du cache.
 type persisted struct {
@@ -381,6 +396,11 @@ func (s *Store) SetLocalOnly(local bool) error {
 	if local {
 		// Le stockage d'un profil local n'appartient à aucun compte.
 		s.owner = ""
+		// Les deux premières règles valent aussi pour ce qui précède la
+		// bascule. Un index reconstruit (perdu avec config.json) remet les
+		// notes en file comme pour un serveur : sans ce ménage, une opération
+		// « en attente » resterait affichée pour toujours.
+		s.oublierAttenteLocked()
 	}
 	return s.save()
 }
@@ -422,6 +442,9 @@ func (s *Store) LocalOnly() bool {
 // modifiés depuis, ni même si l'appareil est encore relié à un serveur.
 func (s *Store) repairBlobsLocked(rebuilding bool) (bool, error) {
 	changed := false
+	if err := s.reprendreBlobsMisDeCoteLocked(); err != nil {
+		return changed, err
+	}
 	referenced := make(map[string]bool, len(s.entries))
 	for notePath, entry := range s.entries {
 		referenced[entry.Cache] = true
@@ -482,6 +505,52 @@ func (s *Store) repairBlobsLocked(rebuilding bool) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// reprendreBlobsMisDeCoteLocked règle le sort des blobs qu'un retrait
+// (deletingExt) ou une éviction (evictingExt) avait mis de côté quand
+// l'application s'est arrêtée.
+//
+// Si l'index lu désigne encore le blob, c'est que le retrait n'a jamais été
+// enregistré : le blob reprend sa place, sans quoi l'entrée deviendrait une
+// note fantôme en mode local. Sinon le retrait est acquis et le fichier part.
+// Sans ce nettoyage, rien ne les effacerait jamais : la suite de la réparation
+// ne regarde que les fichiers .md et leurs doubles.
+func (s *Store) reprendreBlobsMisDeCoteLocked() error {
+	files, err := os.ReadDir(s.notesDir())
+	if err != nil {
+		return fmt.Errorf("store: [%s] lecture du dossier des notes: %w", CodeStorageIO, err)
+	}
+	referenced := make(map[string]bool, len(s.entries))
+	for _, entry := range s.entries {
+		referenced[entry.Cache] = true
+	}
+	for _, file := range files {
+		name := file.Name()
+		if file.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(name)
+		if ext != deletingExt && ext != evictingExt {
+			continue
+		}
+		staged := filepath.Join(s.notesDir(), name)
+		cache := strings.TrimSuffix(name, ext)
+		if referenced[cache] {
+			if _, err := os.Stat(s.blobPath(cache)); os.IsNotExist(err) {
+				if os.Rename(staged, s.blobPath(cache)) == nil {
+					continue
+				}
+			}
+		}
+		_ = os.Remove(staged)
+		if !referenced[cache] {
+			if _, err := os.Stat(s.blobPath(cache)); os.IsNotExist(err) {
+				_ = os.Remove(s.sidecarPath(cache))
+			}
+		}
+	}
+	return nil
 }
 
 // catchUpBlobLocked rattrape un blob plus récent que ce que l'index en dit.
@@ -678,7 +747,30 @@ func (s *Store) save() error {
 	if err := writeAtomic(s.indexPath(), data); err != nil {
 		return fmt.Errorf("store: [%s] remplacement de l'index: %w", CodeStorageIO, err)
 	}
+	s.finirSuppressionsLocked()
 	return nil
+}
+
+// finirSuppressionsLocked efface les blobs mis de côté par dropLocked,
+// maintenant que l'index écrit ne les désigne plus. Un échec n'est pas
+// grave : le fichier mis de côté sera effacé à l'ouverture suivante.
+func (s *Store) finirSuppressionsLocked() {
+	if len(s.suppressions) == 0 {
+		return
+	}
+	utilises := make(map[string]bool, len(s.entries))
+	for _, entry := range s.entries {
+		utilises[entry.Cache] = true
+	}
+	for _, cache := range s.suppressions {
+		_ = os.Remove(s.blobPath(cache) + deletingExt)
+		// Un ancien nom de cache dérive du chemin : une note recréée au même
+		// endroit avant cette écriture le reprend, et son double est le sien.
+		if !utilises[cache] {
+			_ = os.Remove(s.sidecarPath(cache))
+		}
+	}
+	s.suppressions = nil
 }
 
 func writeAtomic(target string, data []byte) error {
@@ -1192,11 +1284,23 @@ func (s *Store) expectedVersionLocked(itemPath string) (string, *SeenVersion) {
 }
 
 // dropLocked retire du cache un chemin et tout ce qu'il contient.
+//
+// Les blobs ne sont pas effacés ici : ils sont mis de côté, et save les efface
+// une fois l'index écrit. Effacés d'abord, un index impossible à écrire
+// (disque plein) les aurait encore désignés, et une note locale serait restée
+// listée sans pouvoir s'ouvrir.
 func (s *Store) dropLocked(itemPath string) {
 	for p, entry := range s.entries {
 		if p == itemPath || strings.HasPrefix(p, itemPath+"/") {
-			_ = os.Remove(s.blobPath(entry.Cache))
-			_ = os.Remove(s.sidecarPath(entry.Cache))
+			blob := s.blobPath(entry.Cache)
+			if err := os.Rename(blob, blob+deletingExt); err == nil {
+				s.suppressions = append(s.suppressions, entry.Cache)
+			} else {
+				// Blob déjà absent, ou impossible à renommer : on ne peut
+				// plus que tenter de l'effacer, comme avant.
+				_ = os.Remove(blob)
+				_ = os.Remove(s.sidecarPath(entry.Cache))
+			}
 			delete(s.entries, p)
 		}
 	}

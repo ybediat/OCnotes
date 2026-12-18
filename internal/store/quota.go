@@ -249,7 +249,7 @@ func (s *Store) protectedLocked(notePath string, entry *Entry) bool {
 // blob manquant est détecté ; après save, un éventuel orphelin est inoffensif.
 func (s *Store) evictLocked(entry *Entry) error {
 	blob := s.blobPath(entry.Cache)
-	staged := blob + ".evicting"
+	staged := blob + evictingExt
 	if err := os.Rename(blob, staged); err != nil {
 		return fmt.Errorf("store: [%s] éviction du cache de %s: %w", CodeStorageIO, entry.Path, err)
 	}

@@ -431,4 +431,69 @@ class AccountRegistryTest {
             root.deleteRecursively()
         }
     }
+
+    // ST-8 : config.json ne connaît pas le nom d'un profil local. Il est gardé
+    // dans le dossier du profil pour survivre à une reconstruction du registre.
+    @Test
+    fun `un registre reconstruit garde le nom d un profil local`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-nom-local").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            val id = registry.active.id
+            registry.profileDir(id).resolve("config.json").writeText("""{"version":2,"mode":"local"}""")
+            registry.recordLocal(id)
+            registry.renommerLocal(id, "  Carnets\u00A0perso  ")
+            root.resolve("accounts.json").writeText("{illisible")
+
+            val reprise = AccountRegistry(root)
+
+            assertEquals("local", reprise.active.kind)
+            assertEquals("Carnets perso", reprise.active.displayName)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // Un profil nommé avant ce correctif n'a pas encore le fichier : il est
+    // recopié à l'ouverture du registre.
+    @Test
+    fun `le nom d un profil local deja nomme est recopie a l ouverture`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-nom-ancien").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            val id = registry.active.id
+            registry.profileDir(id).resolve("config.json").writeText("""{"version":2,"mode":"local"}""")
+            registry.recordLocal(id)
+            registry.renommerLocal(id, "Journal")
+            val fichier = registry.profileDir(id).resolve(AccountRegistry.NAME_FILE)
+            assertTrue(fichier.delete())
+
+            AccountRegistry(root)
+            assertEquals("Journal", fichier.readText())
+
+            root.resolve("accounts.json").writeText("{illisible")
+            assertEquals("Journal", AccountRegistry(root).active.displayName)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // Un profil qui cesse d'être local perd son nom : le fichier part avec lui.
+    @Test
+    fun `le nom retenu disparait quand le profil n est plus local`() = runBlocking {
+        val root = Files.createTempDirectory("ocnotes-nom-debranche").toFile()
+        try {
+            val registry = AccountRegistry(root)
+            val id = registry.active.id
+            registry.recordLocal(id)
+            registry.renommerLocal(id, "Journal")
+            val fichier = registry.profileDir(id).resolve(AccountRegistry.NAME_FILE)
+            assertTrue(fichier.isFile)
+
+            registry.recordDisconnected(id)
+            assertFalse(fichier.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
