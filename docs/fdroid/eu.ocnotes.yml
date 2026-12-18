@@ -85,7 +85,7 @@ Builds:
 
   - versionName: 0.3.1
     versionCode: 13
-    commit: v0.3.1
+    commit: 435d01fd525c189af738074aa43cd40bd0fb5c04
     subdir: android/app
     sudo:
       - apt-get update
