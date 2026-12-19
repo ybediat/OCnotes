@@ -76,8 +76,8 @@ worth reviewing are below.
 **The core is written in Go**, bound to the Kotlin/Compose UI with
 `gomobile bind`. The recipe therefore:
 
-- installs Go at the exact version pinned in `go.mod` (1.26.0) in `sudo:`,
-  with the official SHA-256 checked;
+- builds Go from source at the exact version pinned in `go.mod` (1.27.5) in `sudo:`,
+  bootstrapped with Debian's golang-go, with the official SHA-256 checked;
 - runs `gomobile bind` in `prebuild:`, producing
   `android/app/libs/ocnotes.aar` before Gradle starts;
 - needs `scanignore: android/app/libs/ocnotes.aar` — that AAR is a binary

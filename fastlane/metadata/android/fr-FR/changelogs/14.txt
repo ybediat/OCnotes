@@ -1,0 +1,3 @@
+Mise à jour technique : l'application est maintenant compilée avec Go 1.27.5, qui apporte les derniers correctifs de sécurité, notamment pour les connexions HTTPS au serveur.
+
+Aucun changement visible pour l'utilisateur.

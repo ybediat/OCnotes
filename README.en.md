@@ -7,7 +7,7 @@
 [Version française](README.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
-[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Android 8+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#installation)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
 </div>
@@ -65,7 +65,7 @@ The app also works fully in local-only mode.
 
 Requirements:
 
-- Go 1.26+
+- Go 1.27+
 - JDK 17 and the Android SDK (API 35), including the NDK
 - `gomobile` and `gobind` at the version pinned in `go.mod` (the Linux script
   installs them automatically)
@@ -77,7 +77,7 @@ tests, and creates an unsigned release APK:
 bash scripts/build-android-linux.sh
 ```
 
-The reference toolchain is Go 1.26.0, JDK 17, Gradle 8.9, Android platforms 26
+The reference toolchain is Go 1.27.5, JDK 17, Gradle 8.9, Android platforms 26
 and 35, and NDK 27.3.13750724. The script checks minimum compatible versions
 rather than exact versions so third-party builders such as F-Droid can use
 their own build image.

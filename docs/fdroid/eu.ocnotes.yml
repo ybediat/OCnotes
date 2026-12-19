@@ -19,19 +19,22 @@ Repo: https://github.com/ybediat/OCnotes.git
 Binaries: https://github.com/ybediat/OCnotes/releases/download/v%v/OCnotes-%v.apk
 
 Builds:
-  - versionName: 0.2.3
-    versionCode: 11
-    commit: f326d5b9f95a5faf51f1f0d946f43bb638074456
+  - versionName: 0.3.2
+    versionCode: 14
+    commit: v0.3.2
     subdir: android/app
     sudo:
       - apt-get update
-      - apt-get install -y curl
-      - curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.26.0.linux-amd64.tar.gz
-      - echo 'aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235  /tmp/go.tar.gz'
+      - apt-get install -y -t trixie-backports golang-go curl
+      - curl -fsSL -o /tmp/go-src.tar.gz https://go.dev/dl/go1.27.5.src.tar.gz
+      - echo 'SHA256_SOURCE_GO_1_27_5  /tmp/go-src.tar.gz'
         | sha256sum -c -
       - rm -rf /usr/local/go
-      - tar -C /usr/local -xzf /tmp/go.tar.gz
-      - rm /tmp/go.tar.gz
+      - tar -C /usr/local -xzf /tmp/go-src.tar.gz
+      - rm /tmp/go-src.tar.gz
+      - pushd /usr/local/go/src
+      - GOROOT_BOOTSTRAP=$(go env GOROOT) GOTOOLCHAIN=local ./make.bash
+      - popd
     gradle:
       - yes
     prebuild:
@@ -39,70 +42,8 @@ Builds:
       - export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH
       - export ANDROID_NDK_HOME=$$NDK$$
       - export GOFLAGS=-mod=readonly
-      - go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260821190718-4776eadac327
-      - go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260821190718-4776eadac327
-      - gomobile init
-      - sdkmanager 'platforms;android-26' 'platforms;android-35' 'build-tools;34.0.0'
-      - mkdir -p android/app/libs
-      - gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -trimpath
-        -ldflags='-s -w -buildid= -B none' -o android/app/libs/ocnotes.aar ./mobile
-      - rm -f android/app/libs/ocnotes-sources.jar
-    scanignore:
-      - android/app/libs/ocnotes.aar
-    ndk: r27d
-
-  - versionName: 0.3.0
-    versionCode: 12
-    commit: 0ed8c2db2ad7f442ab400b64a985e77b4e386b78
-    subdir: android/app
-    sudo:
-      - apt-get update
-      - apt-get install -y curl
-      - curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.26.0.linux-amd64.tar.gz
-      - echo 'aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235  /tmp/go.tar.gz'
-        | sha256sum -c -
-      - rm -rf /usr/local/go
-      - tar -C /usr/local -xzf /tmp/go.tar.gz
-      - rm /tmp/go.tar.gz
-    gradle:
-      - yes
-    prebuild:
-      - cd $(git rev-parse --show-toplevel)
-      - export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH
-      - export ANDROID_NDK_HOME=$$NDK$$
-      - export GOFLAGS=-mod=readonly
-      - go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260821190718-4776eadac327
-      - go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260821190718-4776eadac327
-      - gomobile init
-      - sdkmanager 'platforms;android-26' 'platforms;android-35' 'build-tools;34.0.0'
-      - mkdir -p android/app/libs
-      - gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -trimpath
-        -ldflags='-s -w -buildid= -B none' -o android/app/libs/ocnotes.aar ./mobile
-      - rm -f android/app/libs/ocnotes-sources.jar
-    scanignore:
-      - android/app/libs/ocnotes.aar
-    ndk: r27d
-
-  - versionName: 0.3.1
-    versionCode: 13
-    commit: 435d01fd525c189af738074aa43cd40bd0fb5c04
-    subdir: android/app
-    sudo:
-      - apt-get update
-      - apt-get install -y curl
-      - curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.26.0.linux-amd64.tar.gz
-      - echo 'aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235  /tmp/go.tar.gz'
-        | sha256sum -c -
-      - rm -rf /usr/local/go
-      - tar -C /usr/local -xzf /tmp/go.tar.gz
-      - rm /tmp/go.tar.gz
-    gradle:
-      - yes
-    prebuild:
-      - cd $(git rev-parse --show-toplevel)
-      - export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH
-      - export ANDROID_NDK_HOME=$$NDK$$
-      - export GOFLAGS=-mod=readonly
+      - export GOTOOLCHAIN=local
+      - go version
       - go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260821190718-4776eadac327
       - go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260821190718-4776eadac327
       - gomobile init
@@ -119,5 +60,5 @@ AllowedAPKSigningKeys: b81ebfae3753d5b8fdb703cc0f5177d20bde66a57297f63759d40e771
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 0.3.1
-CurrentVersionCode: 13
+CurrentVersion: 0.3.2
+CurrentVersionCode: 14
