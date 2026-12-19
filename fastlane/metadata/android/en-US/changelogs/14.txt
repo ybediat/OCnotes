@@ -1,0 +1,3 @@
+Technical update: the app is now built with Go 1.27.5, which brings the latest security fixes, especially for HTTPS connections to the server.
+
+No visible changes for users.

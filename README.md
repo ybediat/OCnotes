@@ -7,7 +7,7 @@
 [English version](README.en.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
-[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Android 8+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#installation)
 [![Statut : alpha](https://img.shields.io/badge/statut-alpha-orange.svg)](#état-du-projet)
 ![Français](https://img.shields.io/badge/language-Fr-blue)
@@ -130,7 +130,7 @@ consignes de sécurité sont regroupés dans la
 
 ### Prérequis
 
-- Go 1.26+
+- Go 1.27+
 - JDK 17 et le SDK Android (API 35), NDK compris
 - `gomobile` et `gobind` à la version verrouillée dans `go.mod` (le script
   Linux les installe automatiquement)
@@ -144,7 +144,7 @@ sources, exécute les tests Go et Android, puis produit l'APK release :
 bash scripts/build-android-linux.sh
 ```
 
-La chaîne de référence est Go 1.26.0, JDK 17, Gradle 8.9, les plateformes
+La chaîne de référence est Go 1.27.5, JDK 17, Gradle 8.9, les plateformes
 Android 26 et 35 et le NDK 27.3.13750724 : celle qu'installe la CI Ubuntu, et
 celle sur laquelle sont construits les APK publiés. Le script en contrôle les
 *minima*, pas l'égalité — un empaqueteur qui fournit sa propre image, F-Droid

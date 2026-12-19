@@ -2,7 +2,7 @@
 
 # Construit OCnotes depuis les sources sur Linux, sans AAR préexistant.
 #
-# Chaîne de référence : JDK 17, Go 1.26.0, Android SDK 35, plateforme
+# Chaîne de référence : JDK 17, Go 1.27.5, Android SDK 35, plateforme
 # Android 26, NDK 27.3.13750724 et Gradle 8.9. C'est celle qu'installe la CI du
 # dépôt, et celle sur laquelle sont construits les APK publiés.
 #
