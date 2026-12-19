@@ -104,7 +104,12 @@ function Get-CiUnsignedApk {
             throw "gh run list a échoué. Le commit est-il poussé sur GitHub ?"
         }
 
-        $runs = @($json | ConvertFrom-Json)
+        # Windows PowerShell 5.1 renvoie un tableau JSON comme un seul objet :
+        # le ForEach-Object le déplie. On ne garde que le workflow de build,
+        # car GitHub ajoute d'autres exécutions sur le même commit (graphe de
+        # dépendances), qui n'ont pas d'APK.
+        $runs = @($json | ConvertFrom-Json | ForEach-Object { $_ } |
+            Where-Object { $_.workflowName -eq 'Build Android on Linux' })
         if ($runs.Count -eq 0) {
             throw "Aucune exécution de CI réussie pour $commit.`nPoussez le commit et attendez la fin du workflow. Ou passez -Local, en sachant que l'APK produit ne sera pas reproductible par F-Droid."
         }
