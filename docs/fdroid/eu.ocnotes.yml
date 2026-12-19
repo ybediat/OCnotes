@@ -27,7 +27,7 @@ Builds:
       - apt-get update
       - apt-get install -y -t trixie-backports golang-go curl
       - curl -fsSL -o /tmp/go-src.tar.gz https://go.dev/dl/go1.27.5.src.tar.gz
-      - echo 'SHA256_SOURCE_GO_1_27_5  /tmp/go-src.tar.gz'
+      - echo '72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779  /tmp/go-src.tar.gz'
         | sha256sum -c -
       - rm -rf /usr/local/go
       - tar -C /usr/local -xzf /tmp/go-src.tar.gz
