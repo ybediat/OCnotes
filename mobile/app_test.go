@@ -1048,3 +1048,25 @@ func TestOutlineNoteJSONSansTitreRendUnTableauVide(t *testing.T) {
 		t.Error("un document doit être refusé, comme pour RenderNoteJSON")
 	}
 }
+
+// La carte des balises traverse en binaire ; un fichier texte n'en a pas, et un
+// document ne passe pas par une chaîne.
+func TestVisualMap(t *testing.T) {
+	app, err := NewApp(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	for nom, attendu := range map[string]byte{"note.md": 2, "note.txt": 0} {
+		b, err := app.VisualMap(nom, "**a**")
+		if err != nil {
+			t.Fatalf("VisualMap(%s): %v", nom, err)
+		}
+		// Version, puis nombre d'éléments et de marques, sur quatre octets.
+		if len(b) < 12 || b[0] != 1 || b[4] != attendu || b[8] != attendu {
+			t.Errorf("VisualMap(%s) : en-tête inattendu %v", nom, b[:min(len(b), 12)])
+		}
+	}
+	if _, err := app.VisualMap("doc.docx", "x"); err == nil {
+		t.Error("un document devrait être refusé")
+	}
+}

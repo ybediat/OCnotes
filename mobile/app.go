@@ -2593,6 +2593,23 @@ func (a *App) RenderNoteJSON(name, content string) (string, error) {
 	return toJSON(versNoteBlocks(blocks))
 }
 
+// VisualMap situe les balises d'une note Markdown dans son texte : bornes,
+// genre, et l'élément auquel chacune appartient, en unités UTF-16. Le format
+// est celui de markdown.Carte.Binaire.
+//
+// Fonction pure, comme RenderNoteJSON, et même analyse : ce que la carte
+// appelle balise est ce que l'aperçu n'affiche pas. Un fichier texte n'a pas de
+// balises : sa carte est vide.
+func (a *App) VisualMap(name, content string) ([]byte, error) {
+	if notes.IsDocument(name) {
+		return nil, fmt.Errorf("mobile: [%s] un fichier %s ne traverse pas la frontière en chaîne", CodeUnsupported, path.Ext(name))
+	}
+	if notes.IsPlainText(name) {
+		return markdown.Carte{}.Binaire(), nil
+	}
+	return markdown.Cartographier(content).Binaire(), nil
+}
+
 // OutlineNoteJSON renvoie les seuls titres d'une note, pour son plan : même
 // analyse que RenderNoteJSON, mêmes blocs, mais rien d'autre que kind, text,
 // level et source.
