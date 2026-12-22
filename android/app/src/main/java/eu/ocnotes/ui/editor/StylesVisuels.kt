@@ -4,8 +4,11 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.Html
+import android.text.Layout
 import android.text.TextPaint
 import android.text.style.CharacterStyle
+import android.text.style.LeadingMarginSpan
+import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
@@ -22,11 +25,24 @@ internal interface StyleVisuel {
     val info: Int
 }
 
-/** Couleurs du thème dont l'habillage a besoin. */
-internal data class CouleursVisuelles(val balise: Int, val fondCode: Int)
+/** Ce que l'habillage prend au thème et à l'écran. */
+internal data class ThemeVisuel(
+    val balise: Int,
+    val fondCode: Int,
+    /** Liens et cases à cocher. */
+    val lien: Int,
+    /** Puces, numéros, tâches faites, images. */
+    val discret: Int,
+    /** Traits de séparation et barres de citation. */
+    val filet: Int,
+    val fond: Int,
+    val densite: Float,
+) {
+    fun px(dp: Float) = dp * densite
+}
 
 /** Le span qui montre [habit]. */
-internal fun styleDe(habit: Habit, texte: CharSequence, couleurs: CouleursVisuelles): StyleVisuel =
+internal fun styleDe(habit: Habit, texte: CharSequence, theme: ThemeVisuel): StyleVisuel =
     when (habit.genre) {
         GenreHabit.CACHEE -> Cachee()
         GenreHabit.LIGNE_CACHEE -> LigneCachee()
@@ -34,10 +50,20 @@ internal fun styleDe(habit: Habit, texte: CharSequence, couleurs: CouleursVisuel
         GenreHabit.GRAS -> StyleGras()
         GenreHabit.ITALIQUE -> StyleItalique()
         GenreHabit.BARRE -> StyleBarre()
-        GenreHabit.CODE -> StyleCode(couleurs.fondCode)
+        GenreHabit.CODE -> StyleCode(theme.fondCode)
         GenreHabit.CHASSE_FIXE -> StyleChasseFixe()
-        GenreHabit.BALISE -> StyleBalise(couleurs.balise)
+        GenreHabit.BALISE -> StyleBalise(theme.balise)
         GenreHabit.ENTITE -> StyleEntite(habit.info, caractereDe(texte.substring(habit.debut, habit.fin)).orEmpty())
+        GenreHabit.LIEN -> StyleLien(theme.lien)
+        GenreHabit.IMAGE -> StyleImage(theme)
+        GenreHabit.MARGE -> StyleMarge(habit.info, theme)
+        GenreHabit.PUCE -> StylePuce(habit.genre, habit.info, "•", theme) // i18n-ok
+        GenreHabit.NUMERO ->
+            StylePuce(habit.genre, habit.info, texte.substring(habit.debut, habit.fin).trim(), theme)
+        GenreHabit.CASE -> StyleCase(theme)
+        GenreHabit.TACHE_FAITE -> StyleTacheFaite(theme.discret)
+        GenreHabit.FOND_CODE -> StyleFondCode(theme.fondCode)
+        GenreHabit.FILET -> StyleFilet(theme)
     }
 
 /** Entités déjà traduites : la même ligne est relue à chaque frappe. */
@@ -191,5 +217,174 @@ private class StyleBalise(private val couleur: Int) :
     override val info get() = 0
     override fun updateDrawState(paint: TextPaint) {
         paint.color = couleur
+    }
+}
+
+// --- Blocs ------------------------------------------------------------------
+
+// Mesures de l'aperçu (`Bloc` et `Puce`, dans `MarkdownView.kt`), en dp.
+private const val RETRAIT_LISTE = 20f
+private const val LARGEUR_MARQUEUR = 26f
+private const val ECART_MARQUEUR = 6f
+private const val LARGEUR_BARRE = 3f
+private const val PAS_BARRE = 13f
+private const val COTE_CASE = 16f
+
+/** Peint avec [couleur] et [style], puis rend au pinceau son état. */
+private inline fun Paint.emprunter(couleur: Int, style: Paint.Style, dessin: () -> Unit) {
+    val avantCouleur = color
+    val avantStyle = this.style
+    val avantTrait = strokeWidth
+    color = couleur
+    this.style = style
+    dessin()
+    color = avantCouleur
+    this.style = avantStyle
+    strokeWidth = avantTrait
+}
+
+/** Retrait des listes et des citations, avec la barre de chaque citation. */
+private class StyleMarge(override val info: Int, private val theme: ThemeVisuel) : LeadingMarginSpan, StyleVisuel {
+    override val genre get() = GenreHabit.MARGE
+    private val marge = Marge.de(info)
+
+    override fun getLeadingMargin(first: Boolean): Int {
+        val base = marge.barres * PAS_BARRE + marge.niveau * RETRAIT_LISTE
+        // La puce occupe cette largeur sur sa ligne ; la suite s'aligne dessus.
+        val marqueur = if (marge.liste == 2 || (marge.liste == 1 && !first)) LARGEUR_MARQUEUR else 0f
+        return theme.px(base + marqueur).toInt()
+    }
+
+    override fun drawLeadingMargin(
+        c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int,
+        text: CharSequence?, start: Int, end: Int, first: Boolean, layout: Layout?,
+    ) = p.emprunter(theme.filet, Paint.Style.FILL) {
+        repeat(marge.barres) { i ->
+            val a = x + dir * theme.px(i * PAS_BARRE)
+            val b = a + dir * theme.px(LARGEUR_BARRE)
+            c.drawRect(minOf(a, b), top.toFloat(), maxOf(a, b), bottom.toFloat(), p)
+        }
+    }
+}
+
+/** Puce ou numéro, dans une gouttière de largeur fixe. */
+private class StylePuce(
+    override val genre: GenreHabit,
+    override val info: Int,
+    private val marqueur: String,
+    private val theme: ThemeVisuel,
+) : ReplacementSpan(), StyleVisuel {
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        return maxOf(theme.px(LARGEUR_MARQUEUR), paint.measureText(marqueur) + theme.px(ECART_MARQUEUR)).toInt()
+    }
+
+    override fun draw(
+        canvas: Canvas, text: CharSequence?, start: Int, end: Int,
+        x: Float, top: Int, y: Int, bottom: Int, paint: Paint,
+    ) = paint.emprunter(theme.discret, Paint.Style.FILL) { canvas.drawText(marqueur, x, y.toFloat(), paint) }
+}
+
+/** Case à cocher. Son état se lit dans le texte au dessin : rien à refaire quand il change. */
+private class StyleCase(private val theme: ThemeVisuel) : ReplacementSpan(), StyleVisuel {
+    override val genre get() = GenreHabit.CASE
+    override val info get() = 0
+
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        return theme.px(LARGEUR_MARQUEUR).toInt()
+    }
+
+    override fun draw(
+        canvas: Canvas, text: CharSequence?, start: Int, end: Int,
+        x: Float, top: Int, y: Int, bottom: Int, paint: Paint,
+    ) {
+        val cochee = text != null && start + 1 < text.length && !text[start + 1].isWhitespace()
+        val cote = theme.px(COTE_CASE)
+        // Centrée sur les minuscules, pour s'aligner avec le texte.
+        val haut = y + paint.ascent() * 0.36f - cote / 2
+        val rayon = theme.px(2f)
+        val trait = theme.px(2f)
+        paint.emprunter(theme.lien, if (cochee) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE) {
+            paint.strokeWidth = trait
+            canvas.drawRoundRect(x + trait, haut, x + trait + cote, haut + cote, rayon, rayon, paint)
+        }
+        if (!cochee) return
+        // La coche prend la couleur du fond : elle semble découpée.
+        val gauche = x + trait
+        paint.emprunter(theme.fond, Paint.Style.STROKE) {
+            paint.strokeWidth = trait
+            canvas.drawLine(gauche + cote * 0.2f, haut + cote * 0.52f, gauche + cote * 0.42f, haut + cote * 0.74f, paint)
+            canvas.drawLine(gauche + cote * 0.42f, haut + cote * 0.74f, gauche + cote * 0.82f, haut + cote * 0.28f, paint)
+        }
+    }
+}
+
+/** Trait de séparation, à la place de « --- ». */
+private class StyleFilet(private val theme: ThemeVisuel) : ReplacementSpan(), LineBackgroundSpan, StyleVisuel {
+    override val genre get() = GenreHabit.FILET
+    override val info get() = 0
+
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        return 0
+    }
+
+    override fun draw(
+        canvas: Canvas, text: CharSequence?, start: Int, end: Int,
+        x: Float, top: Int, y: Int, bottom: Int, paint: Paint,
+    ) = Unit
+
+    override fun drawBackground(
+        canvas: Canvas, paint: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+        text: CharSequence, start: Int, end: Int, lineNumber: Int,
+    ) = paint.emprunter(theme.filet, Paint.Style.FILL) {
+        val milieu = (top + bottom) / 2f
+        canvas.drawRect(left.toFloat(), milieu, right.toFloat(), milieu + theme.px(1f), paint)
+    }
+}
+
+/** Fond d'une ligne de bloc de code, sur toute la largeur. */
+private class StyleFondCode(private val fond: Int) : LineBackgroundSpan, StyleVisuel {
+    override val genre get() = GenreHabit.FOND_CODE
+    override val info get() = 0
+
+    override fun drawBackground(
+        canvas: Canvas, paint: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
+        text: CharSequence, start: Int, end: Int, lineNumber: Int,
+    ) = paint.emprunter(fond, Paint.Style.FILL) {
+        canvas.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), paint)
+    }
+}
+
+private class StyleTacheFaite(private val couleur: Int) :
+    CharacterStyle(), StyleVisuel, android.text.style.UpdateAppearance {
+    override val genre get() = GenreHabit.TACHE_FAITE
+    override val info get() = 0
+    override fun updateDrawState(paint: TextPaint) {
+        paint.color = couleur
+        paint.isStrikeThruText = true
+    }
+}
+
+private class StyleLien(private val couleur: Int) :
+    CharacterStyle(), StyleVisuel, android.text.style.UpdateAppearance {
+    override val genre get() = GenreHabit.LIEN
+    override val info get() = 0
+    override fun updateDrawState(paint: TextPaint) {
+        paint.color = couleur
+        paint.isUnderlineText = true
+    }
+}
+
+/** Texte de remplacement d'une image, en pastille : l'image elle-même n'est pas lue. */
+private class StyleImage(private val theme: ThemeVisuel) : MetricAffectingSpan(), StyleVisuel {
+    override val genre get() = GenreHabit.IMAGE
+    override val info get() = 0
+    override fun updateMeasureState(paint: TextPaint) = ajouterStyle(paint, italique = true)
+    override fun updateDrawState(paint: TextPaint) {
+        ajouterStyle(paint, italique = true)
+        paint.color = theme.discret
+        paint.bgColor = theme.fondCode
     }
 }

@@ -715,7 +715,7 @@ private fun placementOccurrence(marques: MarquesTexte?): Modifier {
 }
 
 /**
- * Demande confirmation avant d'ouvrir un lien de l'aperçu.
+ * Demande confirmation avant d'ouvrir un lien de la note.
  *
  * Le libellé d'un lien est choisi par l'auteur de la note, qui peut être
  * quelqu'un d'autre dans un espace partagé : « https://banque.fr » peut mener
@@ -725,7 +725,7 @@ private fun placementOccurrence(marques: MarquesTexte?): Modifier {
  * rendus en texte (`markdown.OpenableLink`).
  */
 @Composable
-private fun ConfirmationLien(url: String, onFermer: () -> Unit) {
+internal fun ConfirmationLien(url: String, onFermer: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val echec = stringResource(R.string.apercu_lien_echec)

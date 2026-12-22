@@ -437,7 +437,7 @@
 
     <string name="reglages_edition_titre">Édition</string>
     <string name="reglages_edition_visuelle_titre">Édition visuelle (expérimental)</string>
-    <string name="reglages_edition_visuelle_explication">Affiche les titres, le gras, l\'italique, le texte barré et le code mis en forme pendant l\'écriture. Les balises Markdown réapparaissent sous le curseur. S\'applique à la prochaine note ouverte.</string>
+    <string name="reglages_edition_visuelle_explication">Affiche les titres, le gras, les listes, les cases à cocher, les liens, les citations et le code mis en forme pendant l\'écriture. Les balises Markdown réapparaissent sous le curseur. S\'applique à la prochaine note ouverte.</string>
     <string name="reglages_garder_ecran_lecture_titre">Garder l\'écran allumé en lecture</string>
     <string name="reglages_garder_ecran_lecture_explication">Empêche l\'écran de s\'éteindre lors de la consultation d\'une note en aperçu.</string>
     <string name="reglages_garder_ecran_edition_titre">Garder l\'écran allumé en édition</string>
@@ -580,6 +580,7 @@
     <!-- Mode local : pas de serveur à attendre, donc pas de reconnexion à promettre. -->
     <string name="editeur_illisible_detail_local">Son contenu n\'a pas pu être lu. Rien n\'a été modifié, mais aucune copie n\'existe ailleurs sur cet appareil pour le récupérer.</string>
     <string name="editeur_defilement_rapide">Défilement rapide du document</string>
+    <string name="editeur_ouvrir_lien">Ouvrir le lien</string>
     <string name="editeur_ouverture_longue">Ouverture d\'une grande note…</string>
 
     <!-- ================================================================
