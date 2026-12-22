@@ -31,8 +31,8 @@ internal fun styleDe(habit: Habit, texte: CharSequence, couleurs: CouleursVisuel
         GenreHabit.CACHEE -> Cachee()
         GenreHabit.LIGNE_CACHEE -> LigneCachee()
         GenreHabit.TITRE -> StyleTitre(habit.info)
-        GenreHabit.GRAS -> StyleGraisse(habit.genre, Typeface.BOLD)
-        GenreHabit.ITALIQUE -> StyleGraisse(habit.genre, Typeface.ITALIC)
+        GenreHabit.GRAS -> StyleGras()
+        GenreHabit.ITALIQUE -> StyleItalique()
         GenreHabit.BARRE -> StyleBarre()
         GenreHabit.CODE -> StyleCode(couleurs.fondCode)
         GenreHabit.CHASSE_FIXE -> StyleChasseFixe()
@@ -117,27 +117,42 @@ private class StyleTitre(override val info: Int) : MetricAffectingSpan(), StyleV
 
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize *= TAILLES_TITRES[(info - 1).coerceIn(0, TAILLES_TITRES.lastIndex)]
-        ajouterStyle(paint, Typeface.BOLD)
+        ajouterStyle(paint, gras = true)
     }
 
     override fun updateDrawState(paint: TextPaint) = updateMeasureState(paint)
 }
 
-private class StyleGraisse(override val genre: GenreHabit, private val style: Int) :
-    MetricAffectingSpan(), StyleVisuel {
+private class StyleGras : MetricAffectingSpan(), StyleVisuel {
+    override val genre get() = GenreHabit.GRAS
     override val info get() = 0
-    override fun updateMeasureState(paint: TextPaint) = ajouterStyle(paint, style)
-    override fun updateDrawState(paint: TextPaint) = ajouterStyle(paint, style)
+    override fun updateMeasureState(paint: TextPaint) = ajouterStyle(paint, gras = true)
+    override fun updateDrawState(paint: TextPaint) = ajouterStyle(paint, gras = true)
+}
+
+private class StyleItalique : MetricAffectingSpan(), StyleVisuel {
+    override val genre get() = GenreHabit.ITALIQUE
+    override val info get() = 0
+    override fun updateMeasureState(paint: TextPaint) = ajouterStyle(paint, italique = true)
+    override fun updateDrawState(paint: TextPaint) = ajouterStyle(paint, italique = true)
 }
 
 /** Ajoute gras ou italique à la police en place ; simulé si elle n'en a pas, comme `StyleSpan`. */
-private fun ajouterStyle(paint: Paint, style: Int) {
+private fun ajouterStyle(paint: Paint, gras: Boolean = false, italique: Boolean = false) {
     val actuelle = paint.typeface ?: Typeface.DEFAULT
-    val voulu = actuelle.style or style
-    val police = Typeface.create(actuelle, voulu)
-    val manque = voulu and police.style.inv()
-    if (manque and Typeface.BOLD != 0) paint.isFakeBoldText = true
-    if (manque and Typeface.ITALIC != 0) paint.textSkewX = -0.25f
+    val enGras = gras || actuelle.isBold
+    val enItalique = italique || actuelle.isItalic
+    val police = Typeface.create(
+        actuelle,
+        when {
+            enGras && enItalique -> Typeface.BOLD_ITALIC
+            enGras -> Typeface.BOLD
+            enItalique -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        },
+    )
+    if (enGras && !police.isBold) paint.isFakeBoldText = true
+    if (enItalique && !police.isItalic) paint.textSkewX = -0.25f
     paint.typeface = police
 }
 
