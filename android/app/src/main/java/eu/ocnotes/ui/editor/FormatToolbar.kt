@@ -60,7 +60,7 @@ import eu.ocnotes.data.FormatAction
  *
  * Chaque action est une bascule : la réappliquer retire la mise en forme. Les
  * boutons des mises en forme présentes sous le curseur ([actives], voir
- * [misesEnFormeActives]) sont surlignés, pour qu'on voie qu'un appui retire.
+ * `AnalyseNote.actives`) sont surlignés, pour qu'on voie qu'un appui retire.
  *
  * Pas de fond de barre : posée juste au-dessus du clavier, elle n'a besoin que
  * d'un filet pour marquer sa limite avec le texte.

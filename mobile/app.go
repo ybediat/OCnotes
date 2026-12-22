@@ -2481,39 +2481,97 @@ func (a *App) PendingCount() int {
 
 // --- Mise en forme ----------------------------------------------------------
 
-// formatRequest est la demande envoyée par la barre d'outils.
+// NoteAnalysis est une note Markdown analysée une fois : ses balises, et ce que
+// la barre d'outils peut y faire.
 //
-// Start et End sont en unités de code UTF-16, comme TextRange de Compose : le
-// Kotlin transmet les valeurs telles quelles, sans conversion.
-type formatRequest struct {
-	Text   string `json:"text"`
-	Start  int    `json:"start"`
-	End    int    `json:"end"`
-	Action string `json:"action"`
+// Garder l'analyse de ce côté évite de renvoyer la note à chaque mouvement du
+// curseur, et d'en recopier les règles en Kotlin. Elle vaut pour le texte
+// donné, une frappe en demande une autre. L'appelant la ferme (Close) quand il
+// la remplace : elle pèse plusieurs fois la note, et le ramasse-miettes de Java
+// ne voit de ce côté qu'un objet minuscule.
+type NoteAnalysis struct {
+	analyse atomic.Pointer[markdown.Analyse]
 }
 
-// formatResult est le nouvel état de l'éditeur.
-type formatResult struct {
+// AnalyzeNote analyse une note Markdown. Fonction pure, comme RenderNoteJSON,
+// et même analyse : ce que la carte appelle balise est ce que l'aperçu
+// n'affiche pas. Un fichier texte n'a ni balises ni mise en forme : il est
+// refusé, comme un document.
+func (a *App) AnalyzeNote(name, content string) (out *NoteAnalysis, err error) {
+	if notes.IsDocument(name) || notes.IsPlainText(name) {
+		return nil, fmt.Errorf("mobile: [%s] un fichier %s n'a pas de balises Markdown", CodeUnsupported, path.Ext(name))
+	}
+	// L'analyse tourne pendant la frappe : une note qu'elle lirait mal doit
+	// coûter sa coloration, pas l'application.
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = nil, fmt.Errorf("mobile: analyse de la note impossible: %v", r)
+		}
+	}()
+	out = &NoteAnalysis{}
+	out.analyse.Store(markdown.AnalyserNote(content))
+	return out, nil
+}
+
+// Close libère l'analyse. Les appels suivants ne rendent plus rien.
+func (n *NoteAnalysis) Close() { n.analyse.Store(nil) }
+
+// VisualMap rend les balises de la note : bornes, genre, et l'élément auquel
+// chacune appartient, en unités UTF-16. Le format est celui de
+// markdown.Carte.Binaire.
+func (n *NoteAnalysis) VisualMap() []byte {
+	if a := n.analyse.Load(); a != nil {
+		return a.Carte().Binaire()
+	}
+	return markdown.Carte{}.Binaire()
+}
+
+// ActiveFormats rend les actions qu'un appui retirerait pour cette sélection,
+// séparées par des virgules.
+func (n *NoteAnalysis) ActiveFormats(start, end int) (out string) {
+	a := n.analyse.Load()
+	if a == nil {
+		return ""
+	}
+	// Appelé à chaque mouvement du curseur : même prudence qu'AnalyzeNote.
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	var ids []string
+	for _, action := range a.Actives(start, end) {
+		ids = append(ids, string(action))
+	}
+	return strings.Join(ids, ",")
+}
+
+// noteEdit est ce que change une mise en forme : [From, To) devient Text, puis
+// la sélection va en [Start, End), comptée dans le nouveau texte.
+type noteEdit struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
 	Text  string `json:"text"`
 	Start int    `json:"start"`
 	End   int    `json:"end"`
 }
 
-// ApplyFormatJSON applique une action de mise en forme.
-func (a *App) ApplyFormatJSON(requestJSON string) (string, error) {
-	var req formatRequest
-	if err := json.Unmarshal([]byte(requestJSON), &req); err != nil {
-		return "", fmt.Errorf("mobile: demande de mise en forme illisible: %w", err)
+// FormatJSON calcule une action de mise en forme sur la sélection.
+func (n *NoteAnalysis) FormatJSON(start, end int, action string) (out string, err error) {
+	a := n.analyse.Load()
+	if a == nil {
+		return "", errors.New("mobile: analyse de la note fermée")
 	}
-
-	doc, err := markdown.Apply(
-		markdown.Doc{Text: req.Text, Start: req.Start, End: req.End},
-		markdown.Action(req.Action),
-	)
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = "", fmt.Errorf("mobile: mise en forme impossible: %v", r)
+		}
+	}()
+	e, err := a.Editer(start, end, markdown.Action(action))
 	if err != nil {
 		return "", err
 	}
-	return toJSON(formatResult{Text: doc.Text, Start: doc.Start, End: doc.End})
+	return toJSON(noteEdit{From: e.Debut, To: e.Fin, Text: e.Texte, Start: e.SelDebut, End: e.SelFin})
 }
 
 // FormatActionsJSON énumère les actions disponibles, dans l'ordre où elles ont
@@ -2591,23 +2649,6 @@ func (a *App) RenderNoteJSON(name, content string) (string, error) {
 	}
 
 	return toJSON(versNoteBlocks(blocks))
-}
-
-// VisualMap situe les balises d'une note Markdown dans son texte : bornes,
-// genre, et l'élément auquel chacune appartient, en unités UTF-16. Le format
-// est celui de markdown.Carte.Binaire.
-//
-// Fonction pure, comme RenderNoteJSON, et même analyse : ce que la carte
-// appelle balise est ce que l'aperçu n'affiche pas. Un fichier texte n'a pas de
-// balises : sa carte est vide.
-func (a *App) VisualMap(name, content string) ([]byte, error) {
-	if notes.IsDocument(name) {
-		return nil, fmt.Errorf("mobile: [%s] un fichier %s ne traverse pas la frontière en chaîne", CodeUnsupported, path.Ext(name))
-	}
-	if notes.IsPlainText(name) {
-		return markdown.Carte{}.Binaire(), nil
-	}
-	return markdown.Cartographier(content).Binaire(), nil
 }
 
 // OutlineNoteJSON renvoie les seuls titres d'une note, pour son plan : même

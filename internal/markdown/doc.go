@@ -47,8 +47,12 @@ func (d Doc) Selected() string {
 // quand l'utilisateur sélectionne de droite à gauche.
 func (d Doc) decode() (units []uint16, start, end int) {
 	units = utf16.Encode([]rune(d.Text))
+	start, end = assainir(units, d.Start, d.End)
+	return units, start, end
+}
 
-	start, end = d.Start, d.End
+// assainir borne et ordonne une sélection, voir decode.
+func assainir(units []uint16, start, end int) (int, int) {
 	if start > end {
 		start, end = end, start
 	}
@@ -70,7 +74,7 @@ func (d Doc) decode() (units []uint16, start, end int) {
 			end++
 		}
 	}
-	return units, start, end
+	return start, end
 }
 
 // milieuDePaire dit si pos tombe entre la moitié haute et la moitié basse

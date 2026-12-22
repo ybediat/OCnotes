@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
 import eu.ocnotes.appContainer
 import eu.ocnotes.data.FolderEntryDto
@@ -81,7 +82,6 @@ class NativeEditTextProbeActivity : ComponentActivity() {
             val texte = noteSynthetique()
             Log.i(TAG, "LOADED path=synthetique chars=${texte.length} rawChars=${texte.length} images=0")
             val effectif = if (dense) mettreUnMotSurCinqEnGras(texte) else texte
-            if (coloration) mesurerCoutDeLaColoration(effectif)
             return ContenuSonde("synthetique", effectif)
         }
         val repository = appContainer.repository
@@ -105,7 +105,6 @@ class NativeEditTextProbeActivity : ComponentActivity() {
         // prose de test — dix à vingt mille marques sur 295 ko.
         val texte = if (dense) mettreUnMotSurCinqEnGras(prepare.text) else prepare.text
         if (dense) Log.i(TAG, "DENSE chars=${texte.length}")
-        if (coloration) mesurerCoutDeLaColoration(texte)
         return ContenuSonde(entree.path, texte)
     }
 
@@ -161,6 +160,23 @@ private fun EditTextNatif(contenu: ContenuSonde, coloration: Boolean) {
     // La frappe et le repos focalisé sont déclenchés ensuite par le banc.
     LaunchedEffect(contenu.chemin) { focusRacine.requestFocus() }
 
+    // Une seule carte des balises, celle du texte posé : la sonde ne suit pas
+    // la frappe, elle mesure la pose des couleurs.
+    val repository = LocalContext.current.appContainer.repository
+    var pret by remember { mutableStateOf(false) }
+    if (coloration) {
+        LaunchedEffect(pret) {
+            val instantane = session.instantane()
+            if (!pret || instantane == null) return@LaunchedEffect
+            val debut = System.nanoTime()
+            val note = repository.analyserNote("sonde.md", instantane.texte)
+            val balises = Balises.lire(note.carte)
+            Log.i(TAG, "SCAN plages=${balises.nombre} analyseMs=${(System.nanoTime() - debut) / 1e6}")
+            session.colorer(instantane.revision, balises)
+            note.fermer()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -174,6 +190,7 @@ private fun EditTextNatif(contenu: ContenuSonde, coloration: Boolean) {
             description = DESCRIPTION_SONDE,
             creerChamp = ::ProbeEditText,
             colorationCode = coloration,
+            onPret = { pret = true },
             onColoration = { spans, ms -> Log.i(TAG, "COLOR spans=$spans ms=$ms") },
             onInitialise = { champ, debut ->
                 Log.i(
@@ -219,33 +236,6 @@ private fun noteSynthetique(): String {
         paragraphe++
     }
     return sortie.toString()
-}
-
-/** Sépare l'analyse (pure) de la pose des spans, pour savoir lequel coûte. */
-private fun mesurerCoutDeLaColoration(texte: String) {
-    var n = 0
-    val t0 = System.nanoTime()
-    plagesDeCode(texte, 0, texte.length) { _, _ -> n++ }
-    val t1 = System.nanoTime()
-    val plages = IntArray(n * 2)
-    var k = 0
-    plagesDeCode(texte, 0, texte.length) { d, f -> plages[k++] = d; plages[k++] = f }
-    val tampon = android.text.SpannableStringBuilder(texte)
-    val t2 = System.nanoTime()
-    for (j in 0 until n) {
-        tampon.setSpan(SpanCode(0x80000000.toInt()), plages[2 * j], plages[2 * j + 1],
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-    val t3 = System.nanoTime()
-    val sansArbre = android.text.SpannableString(texte)
-    val t4 = System.nanoTime()
-    for (j in 0 until n) {
-        sansArbre.setSpan(SpanCode(0x80000000.toInt()), plages[2 * j], plages[2 * j + 1],
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-    val t5 = System.nanoTime()
-    Log.i(TAG, "SCAN plages=$n analyseMs=${(t1 - t0) / 1e6} " +
-        "poseSSBms=${(t3 - t2) / 1e6} poseSpannableStringMs=${(t5 - t4) / 1e6}")
 }
 
 private fun mettreUnMotSurCinqEnGras(texte: String): String {

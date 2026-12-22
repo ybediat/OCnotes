@@ -122,12 +122,14 @@ func TestMiseEnFormeEnLigne(t *testing.T) {
 		{"code retiré, curseur au milieu", ActionInlineCode, "a `x‸y` b", "a x‸y b"},
 		{"seconde paire de la ligne", ActionBold, "**a** et **b‸c**", "**a** et b‸c"},
 		{"curseur entre deux paires", ActionBold, "**a** et‸ **b**", "**a** et**‸** **b**"},
-		// Une paire « ** » insérée dans un gras le fermerait (« **gr**as** ») :
-		// l'italique s'écrit alors avec « _ ».
-		{"italique ignore le gras", ActionItalic, "**gr‸as**", "**gr_‸_as**"},
+		// Entre deux mots d'un gras, l'italique s'écrit avec « _ » : la paire
+		// « ** » encore vide se lirait comme la fermeture du gras. Au milieu
+		// d'un mot, « _ » ne met rien en italique.
+		{"italique entre deux mots d'un gras", ActionItalic, "**un ‸ mot**", "**un _‸_ mot**"},
+		{"italique dans un mot en gras", ActionItalic, "**gr‸as**", "**gr*‸*as**"},
 		{"italique dans un gras se retire", ActionItalic, "**gr_‸_as**", "**gr‸as**"},
 		{"astérisques isolés", ActionItalic, "2 * 3‸ * 4", "2 * 3*‸* * 4"},
-		{"pas d'une ligne à l'autre", ActionBold, "**a\nb‸**", "**a\nb**‸****"},
+		{"gras sur deux lignes d'un paragraphe", ActionBold, "**a\nb‸**", "a\nb‸"},
 
 		// Espaces de bord sélectionnées (double toucher) : elles restent hors
 		// des marqueurs, sans quoi « **printemps ** » ne serait pas en gras.

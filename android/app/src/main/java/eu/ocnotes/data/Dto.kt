@@ -285,22 +285,16 @@ data class SyncResultDto(
 }
 
 /**
- * Requête de `App.applyFormatJSON(...)`.
+ * Réponse de `NoteAnalysis.formatJSON(...)` : `[from, to)` devient [text], puis
+ * la sélection va en `[start, end)`, comptée dans le nouveau texte.
  *
- * [start] et [end] sont en **unités de code UTF-16**, exactement comme
- * `TextRange` de Compose. Ils voyagent tels quels, sans la moindre conversion.
+ * Tout est en **unités de code UTF-16**, exactement comme les offsets d'un
+ * `Editable` : aucune conversion, dans aucun sens.
  */
 @Serializable
-data class FormatRequestDto(
-    val text: String,
-    val start: Int,
-    val end: Int,
-    val action: String,
-)
-
-/** Réponse de `App.applyFormatJSON(...)`, même unités. */
-@Serializable
-data class FormatResultDto(
+data class FormatEditDto(
+    val from: Int = 0,
+    val to: Int = 0,
     val text: String = "",
     val start: Int = 0,
     val end: Int = 0,

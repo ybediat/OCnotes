@@ -1,8 +1,4 @@
-# Cas de mise en forme partagés entre Go et Android.
-#
-# Lus par TestCasPartages (format_cas_test.go) et par CasPartagesTest côté
-# Android : Go vérifie le résultat de l'action, Android vérifie que les
-# boutons surlignés sur le texte de départ sont bien ceux qu'un appui retire.
+# Cas de mise en forme, lus par TestCasPartages (format_cas_test.go).
 #
 # Une ligne par cas : action ¦ avant ¦ après ¦ boutons surlignés sur « avant »
 #   ‸ curseur, ‹…› sélection, \n saut de ligne
@@ -16,13 +12,15 @@ bold ¦ ‹para1\n\npara2› ¦ **‹para1**\n\n**para2›** ¦ -
 # Un bloc déjà en gras le reste, les autres le deviennent
 bold ¦ ‹**a**\n\nb› ¦ **‹a**\n\n**b›** ¦ -
 italic ¦ ‹# Titre\ntexte› ¦ # *‹Titre*\n*texte›* ¦ -
-strikethrough ¦ ‹> a\n> b› ¦ > ~~‹a~~\n> ~~b›~~ ¦ quote
+strikethrough ¦ ‹> a\n>\n> b› ¦ > ~~‹a~~\n>\n> ~~b›~~ ¦ quote
 # Dans un seul paragraphe, une paire suffit : c'est du Markdown valide
+strikethrough ¦ ‹> a\n> b› ¦ > ~~‹a\n> b›~~ ¦ quote
 bold ¦ ‹a\nb› ¦ **‹a\nb›** ¦ -
 bold ¦ **‹a\nb›** ¦ ‹a\nb› ¦ bold
 
 # Italique sur un curseur dans un gras
-italic ¦ **gr‸as** ¦ **gr_‸_as** ¦ bold
+italic ¦ **un ‸ mot** ¦ **un _‸_ mot** ¦ bold
+italic ¦ **gr‸as** ¦ **gr*‸*as** ¦ bold
 
 # Lien
 link ¦ voir ‹la doc› ¦ voir [la doc](‸) ¦ -
@@ -41,3 +39,73 @@ codeblock ¦ ```\na\n```\n‸b\n```\nc\n``` ¦ ```\na\n```\n```\n‸b\n```\n```\
 task ¦ - [ ] ‸a ¦ ‸a ¦ task
 task ¦ - [x] ‸fait ¦ ‸fait ¦ task
 task ¦ ‸a ¦ - [ ] ‸a ¦ -
+
+# Quel que soit le marqueur, un gras est un gras
+bold ¦ __m‸ot__ ¦ m‸ot ¦ bold
+bold ¦ ‹***mot***› ¦ *‹mot›* ¦ bold,italic
+bold ¦ ***mo‸t*** ¦ *mo‸t* ¦ bold,italic
+italic ¦ _m‸ot_ ¦ m‸ot ¦ italic
+italic ¦ ***‹mot›*** ¦ **‹mot›** ¦ bold,italic
+# Une sélection à cheval sur un gras l'étend, sans empiler les marqueurs
+bold ¦ **un ‹deux** trois› ¦ **‹un deux trois›** ¦ -
+bold ¦ ‹un **deux** trois› ¦ **‹un deux trois›** ¦ -
+italic ¦ **un ‹deux** trois› ¦ *‹**un deux** trois›* ¦ -
+bold ¦ **a**‹b› ¦ **‹ab›** ¦ -
+bold ¦ **a**‸ ¦ **a‸** ¦ -
+# Un astérisque échappé n'est pas un marqueur
+bold ¦ \**mo‸t* ¦ \**mo**‸**t* ¦ italic
+# Paires encore vides
+bold ¦ **‸** ¦ ‸ ¦ bold
+bold ¦ **_‸_** ¦ _‸_ ¦ bold,italic
+strikethrough ¦ a ~~‸~~ ¦ a ‸ ¦ strikethrough
+# Rien ne s'écrit dans du code, ni dans l'adresse d'un lien
+bold ¦ ```\nco‸de\n``` ¦ ```\nco‸de\n``` ¦ codeblock
+bold ¦ ```\n‹code›\n``` ¦ ```\n‹code›\n``` ¦ codeblock
+bold ¦ a `co‸de` ¦ a `co‸de` ¦ code
+bold ¦ a `‹code›` ¦ a **‹`code`›** ¦ code
+bold ¦ [a](u‸rl) ¦ [a](u‸rl) ¦ -
+italic ¦ ```\n‸ ¦ ```\n‸ ¦ codeblock
+# Du code qui contient un accent grave
+code ¦ ‹a`b› ¦ ``‹a`b›`` ¦ -
+# Cellules d'un tableau : une paire chacune
+bold ¦ | ‹a | b› |\n|---|---|\n| c | d | ¦ | **‹a** | **b›** |\n|---|---|\n| c | d | ¦ -
+
+# Un lien ne se place pas dans un autre : son adresse est sélectionnée
+link ¦ [a‸b](http://x.fr "t") ¦ [ab](‹http://x.fr› "t") ¦ -
+link ¦ [‹a›b](<http://x.fr>) ¦ [ab](<‹http://x.fr›>) ¦ -
+
+# La citation se combine avec les autres styles
+bullet ¦ > - ‸a ¦ > ‸a ¦ bullet,quote
+bullet ¦ > ‸a ¦ > - ‸a ¦ quote
+task ¦ > ‸a ¦ > - [ ] ‸a ¦ quote
+h1 ¦ > ‸a ¦ > # ‸a ¦ quote
+quote ¦ > - ‸a ¦ - ‸a ¦ bullet,quote
+quote ¦ - ‸a ¦ > - ‸a ¦ bullet
+quote ¦ ‹- a\n  - b› ¦ ‹> - a\n>   - b› ¦ bullet
+quote ¦ > a\n‸b ¦ > a\n> ‸b ¦ -
+numbered ¦ > 1. a\n> ‸b ¦ > 1. a\n> 2. ‸b ¦ quote
+
+# Toutes les puces se valent
+bullet ¦ * ‸a ¦ ‸a ¦ bullet
+bullet ¦ + ‸a ¦ ‸a ¦ bullet
+# Une puce vide sous un paragraphe n'est pas un soulignement de titre
+bullet ¦ Courses\n- ‸ ¦ Courses\n‸ ¦ bullet
+
+# Titres soulignés et dièses de fermeture
+h1 ¦ Ti‸tre\n=== ¦ Ti‸tre ¦ h1
+h2 ¦ Ti‸tre\n=== ¦ ## Ti‸tre ¦ h1
+bullet ¦ Ti‸tre\n=== ¦ - Ti‸tre ¦ h1
+h1 ¦ # Ti‸tre # ¦ Ti‸tre ¦ h1
+
+# Ni titre ni puce dans un tableau ou un bloc de code
+h1 ¦ | a‸ | b |\n|---|---|\n| c | d | ¦ | a‸ | b |\n|---|---|\n| c | d | ¦ -
+bullet ¦ ```\n# ‸a\n``` ¦ ```\n# ‸a\n``` ¦ codeblock
+
+# Bloc de code : reconnu de partout, et avec « ~~~ »
+codeblock ¦ ```\na\nb‸\nc\n``` ¦ a\nb‸\nc ¦ codeblock
+codeblock ¦ ~~~\na‸\n~~~ ¦ a‸ ¦ codeblock
+codeblock ¦ ```go\na‸\n``` ¦ a‸ ¦ codeblock
+codeblock ¦ > ```\n> a‸\n> ``` ¦ > a‸ ¦ quote,codeblock
+codeblock ¦ > ‹a› ¦ > ```\n> ‹a›\n> ``` ¦ quote
+# Des délimiteurs plus longs autour d'un bloc déjà là
+codeblock ¦ ‹a\n```\nb\n```› ¦ ````\n‹a\n```\nb\n```›\n```` ¦ -
