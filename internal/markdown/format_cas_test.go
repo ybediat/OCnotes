@@ -134,7 +134,13 @@ func TestMiseEnFormeAuHasard(t *testing.T) {
 		}
 		a := AnalyserNote(b.String())
 		d := Doc{Text: b.String(), Start: alea.Intn(len(a.units) + 1), End: alea.Intn(len(a.units) + 1)}
+		actives := a.Actives(d.Start, d.End)
 		for _, action := range Actions() {
+			// Le bouton surligné est celui qui retirerait : les deux calculs
+			// sont séparés, leur réponse doit rester la même.
+			if p, _ := a.plan(d.Start, d.End, action); p.retire != slices.Contains(actives, action) {
+				t.Fatalf("%s sur %q : retire = %t, boutons surlignés %v", action, renderDoc(d), p.retire, actives)
+			}
 			apres, err := Apply(d, action)
 			if err != nil {
 				t.Fatalf("%s sur %q : %v", action, renderDoc(d), err)
@@ -143,7 +149,7 @@ func TestMiseEnFormeAuHasard(t *testing.T) {
 				t.Fatalf("%s sur %q : sélection [%d,%d) hors des %d unités", action, renderDoc(d), apres.Start, apres.End, n)
 			}
 			titre := action == ActionH1 || action == ActionH2 || action == ActionH3
-			if !titre || apres.Text == d.Text || slices.Contains(a.Actives(d.Start, d.End), action) {
+			if !titre || apres.Text == d.Text || slices.Contains(actives, action) {
 				continue
 			}
 			poses++

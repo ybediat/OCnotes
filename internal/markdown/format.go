@@ -2,7 +2,9 @@ package markdown
 
 import (
 	"fmt"
+	"iter"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -70,14 +72,40 @@ func (a *Analyse) Editer(debut, fin int, action Action) (Edition, error) {
 }
 
 // Actives rend les actions qu'un appui retirerait : leurs boutons sont
-// surlignés. La règle est celle d'Editer, puisque c'est le même calcul.
+// surlignés. Chaque bouton suit le même test qu'Editer, sans calculer ce que
+// l'appui changerait : sur toute une grosse note, c'est l'essentiel du temps.
 func (a *Analyse) Actives(debut, fin int) []Action {
+	debut, fin = assainir(a.units, debut, fin)
 	var out []Action
-	for _, action := range Actions() {
-		if p, err := a.plan(debut, fin, action); err == nil && p.retire {
+	ajouter := func(action Action, active bool) {
+		if active {
 			out = append(out, action)
 		}
 	}
+
+	if debut == fin {
+		for _, action := range []Action{ActionBold, ActionItalic, ActionStrikethrough, ActionInlineCode} {
+			p, _ := a.plan(debut, fin, action)
+			ajouter(action, p.retire)
+		}
+	} else {
+		segs := a.segments(debut, fin, true)
+		ajouter(ActionBold, a.enForme(segs, ElementGras))
+		ajouter(ActionItalic, a.enForme(segs, ElementItalique))
+		ajouter(ActionStrikethrough, a.enForme(segs, ElementBarre))
+		ajouter(ActionInlineCode, a.enForme(a.segments(debut, fin, false), ElementCode))
+	}
+	// Le bouton Lien ne retire jamais rien.
+	touchees := a.lireLignes(a.lignesTouchees(debut, fin))
+	ajouter(ActionH1, touchees.portent("# "))
+	ajouter(ActionH2, touchees.portent("## "))
+	ajouter(ActionH3, touchees.portent("### "))
+	ajouter(ActionBullet, touchees.portent(bulletPrefix))
+	ajouter(ActionNumbered, touchees.portent(numberedPrefix))
+	ajouter(ActionTask, touchees.portent(taskPrefix))
+	ajouter(ActionQuote, a.citees(a.lignesACiter(debut, fin)))
+	bloc, _, _ := a.lignesACoder(debut, fin)
+	ajouter(ActionCodeBlock, bloc >= 0)
 	return out
 }
 
@@ -239,6 +267,16 @@ func (a *Analyse) couvrants(s segment, debut, fin int, g GenreElement) []int {
 	return out
 }
 
+// enForme dit si tous les segments portent déjà la mise en forme g.
+func (a *Analyse) enForme(segs []segment, g GenreElement) bool {
+	for _, s := range segs {
+		if d, f := a.coeur(s); d >= f || len(a.couvrants(s, d, f, g)) == 0 {
+			return false
+		}
+	}
+	return len(segs) > 0
+}
+
 // enLigne entoure la sélection d'un marqueur, ou retire la mise en forme g
 // qu'elle porte déjà, quel que soit le marqueur qui l'écrit.
 func (a *Analyse) enLigne(debut, fin int, g GenreElement, marqueur string) plan {
@@ -254,13 +292,7 @@ func (a *Analyse) enLigne(debut, fin int, g GenreElement, marqueur string) plan 
 		segs = []segment{{debut: debut, fin: fin}}
 	}
 
-	p := plan{retire: true}
-	for _, s := range segs {
-		d, f := a.coeur(s)
-		if d >= f || len(a.couvrants(s, d, f, g)) == 0 {
-			p.retire = false
-		}
-	}
+	p := plan{retire: a.enForme(segs, g)}
 	var selDebut, selFin int
 	for k, s := range segs {
 		d, f := a.coeur(s)
@@ -694,12 +726,22 @@ func (l ligneStyle) contenu() int {
 
 func (l ligneStyle) vide() bool { return l.style == "" && l.reste == "" }
 
-// lignesStyle lit les lignes de la sélection, étendue aux titres soulignés
-// qu'elle touche. Les lignes de soulignement n'y sont pas.
-func (a *Analyse) lignesStyle(premiere, derniere int) (out []ligneStyle, titres []int) {
-	soulignes := map[int]int{} // ligne → titre
-	traits := map[int]bool{}
-	ignorees := map[int]bool{}
+// lignesLues sont les lignes de la sélection, étendue aux titres soulignés
+// qu'elle touche. Chacune n'est lue qu'au moment où on la demande.
+type lignesLues struct {
+	a                  *Analyse
+	premiere, derniere int
+	titres             []int        // les titres soulignés
+	soulignes          map[int]int  // ligne → titre souligné
+	traits             map[int]bool // lignes de soulignement
+	ignorees           map[int]bool // dans un bloc de code ou un tableau
+}
+
+func (a *Analyse) lireLignes(premiere, derniere int) lignesLues {
+	t := lignesLues{
+		a: a, premiere: premiere, derniere: derniere,
+		soulignes: map[int]int{}, traits: map[int]bool{}, ignorees: map[int]bool{},
+	}
 	bas, haut := a.lignes[premiere].start, a.lignes[derniere].end
 	for i, e := range a.carte.Elements {
 		if e.Debut > haut {
@@ -708,45 +750,70 @@ func (a *Analyse) lignesStyle(premiere, derniere int) (out []ligneStyle, titres 
 		if e.Fin < bas && e.Genre != ElementBlocCode {
 			continue
 		}
-		d, f := a.ligneDe(e.Debut), a.ligneDe(e.Fin)
 		switch e.Genre {
 		case ElementBlocCode, ElementTableau:
 			if e.Genre == ElementBlocCode && e.Info != 0 {
 				continue // texte en retrait : souvent un simple alinéa
 			}
-			f = a.ligneDe(a.finBloc(i))
-			for k := d; k <= f; k++ {
-				ignorees[k] = true
+			for k, f := a.ligneDe(e.Debut), a.ligneDe(a.finBloc(i)); k <= f; k++ {
+				t.ignorees[k] = true
 			}
 		case ElementTitre:
 			if !a.souligne(i) {
 				continue
 			}
+			d, f := a.ligneDe(e.Debut), a.ligneDe(e.Fin)
 			for k := d; k < f; k++ {
-				soulignes[k] = i
+				t.soulignes[k] = i
 			}
-			traits[f] = true
-			premiere, derniere = min(premiere, d), max(derniere, f)
-			titres = append(titres, i)
+			t.traits[f] = true
+			t.premiere, t.derniere = min(t.premiere, d), max(t.derniere, f)
+			t.titres = append(t.titres, i)
 		}
 	}
-	for k := premiere; k <= derniere; k++ {
-		if traits[k] {
+	return t
+}
+
+// toutes parcourt les lignes, sans celles de soulignement.
+func (t lignesLues) toutes(voir func(ligneStyle) bool) {
+	a := t.a
+	for k := t.premiere; k <= t.derniere; k++ {
+		if t.traits[k] {
 			continue
 		}
-		l := ligneStyle{lineRange: a.lignes[k], souligne: -1, ignoree: ignorees[k]}
+		l := ligneStyle{lineRange: a.lignes[k], souligne: -1, ignoree: t.ignorees[k]}
 		l.base = a.finCitation(l.lineRange)
 		// Le début suffit : un paragraphe d'une seule ligne peut faire toute la note.
 		l.retrait, l.style, l.reste = splitLine(a.texte(l.base, min(l.end, l.base+debutLu)))
-		if i, ok := soulignes[k]; ok {
+		if i, ok := t.soulignes[k]; ok {
 			l.souligne = i
 			if l.style == "" {
 				l.style = strings.Repeat("#", a.carte.Elements[i].Info) + " "
 			}
 		}
-		out = append(out, l)
+		if !voir(l) {
+			return
+		}
 	}
-	return out, titres
+}
+
+// portent dit si toutes les lignes ont déjà ce préfixe de style. Une ligne
+// vide ne décide pas de la bascule.
+func (t lignesLues) portent(prefixe string) bool {
+	if prefixe == numberedPrefix {
+		return suiteNumerotee(t.toutes)
+	}
+	lues, toutes := 0, true
+	for l := range t.toutes {
+		if l.ignoree || l.vide() {
+			continue
+		}
+		lues++
+		if toutes = memeStyle(l.style, prefixe); !toutes {
+			break
+		}
+	}
+	return toutes && lues > 0
 }
 
 // souligne dit si le niveau du titre i est donné par la ligne du dessous.
@@ -788,27 +855,12 @@ func (a *Analyse) finCitation(l lineRange) int {
 // sélection.
 //
 // Si toutes les lignes le portent déjà, l'action le retire. Sinon elle
-// l'applique partout, à la place du style existant. Une ligne vide ne décide
-// pas de la bascule.
+// l'applique partout, à la place du style existant.
 func (a *Analyse) parLigne(debut, fin int, prefixe string) plan {
 	premiere, derniere := a.lignesTouchees(debut, fin)
-	lignes, titres := a.lignesStyle(premiere, derniere)
-
-	retire := false
-	if prefixe == numberedPrefix {
-		retire = suiteNumerotee(lignes)
-	} else {
-		n := 0
-		retire = true
-		for _, l := range lignes {
-			if l.ignoree || l.vide() {
-				continue
-			}
-			n++
-			retire = retire && memeStyle(l.style, prefixe)
-		}
-		retire = retire && n > 0
-	}
+	touchees := a.lireLignes(premiere, derniere)
+	lignes := slices.Collect(touchees.toutes)
+	retire := touchees.portent(prefixe)
 
 	// Une liste numérotée reprend celle qui la précède immédiatement, au même
 	// retrait : numéroter la ligne qui suit « 3. c » donne « 4. ».
@@ -853,7 +905,7 @@ func (a *Analyse) parLigne(debut, fin int, prefixe string) plan {
 		return sansEffet(debut, fin)
 	}
 	// Le soulignement d'un titre part avec son saut de ligne.
-	for _, i := range titres {
+	for _, i := range touchees.titres {
 		for _, m := range a.marquesDe(i, MarqueSouligne) {
 			trait := a.lignes[a.ligneDe(m.Debut)]
 			p.remplacer(trait.start-1, trait.end, "")
@@ -891,9 +943,9 @@ func (a *Analyse) selectionLignes(p *plan, debut, fin int, lignes []ligneStyle) 
 // Le rang compte les lignes vides, comme la numérotation à l'application :
 // défaire doit reconnaître exactement ce que le bouton a écrit. Le délimiteur
 // reste le même d'un bout à l'autre, en changer ouvre une autre liste.
-func suiteNumerotee(lignes []ligneStyle) bool {
+func suiteNumerotee(lignes iter.Seq[ligneStyle]) bool {
 	base, delim, lus, rang := 0, byte(0), 0, -1
-	for _, l := range lignes {
+	for l := range lignes {
 		if l.ignoree {
 			continue
 		}
@@ -915,14 +967,10 @@ func suiteNumerotee(lignes []ligneStyle) bool {
 	return lus > 0
 }
 
-// citer met les lignes touchées en citation, ou les en sort si elles y sont.
-//
-// La citation se combine avec les autres styles : « - a » devient « > - a ».
-// Le « > » se place au retrait le plus petit des lignes, pour qu'une liste
-// garde ses niveaux.
-func (a *Analyse) citer(debut, fin int) plan {
-	premiere, derniere := a.lignesTouchees(debut, fin)
-	// Un bloc de code, un tableau ou un titre souligné se cite en entier.
+// lignesACiter rend la première et la dernière ligne que le bouton Citation
+// touche : un bloc de code, un tableau ou un titre souligné se cite en entier.
+func (a *Analyse) lignesACiter(debut, fin int) (premiere, derniere int) {
+	premiere, derniere = a.lignesTouchees(debut, fin)
 	bas, haut := a.lignes[premiere].start, a.lignes[derniere].end
 	for i, e := range a.carte.Elements {
 		if e.Debut > haut {
@@ -933,30 +981,48 @@ func (a *Analyse) citer(debut, fin int) plan {
 			premiere, derniere = min(premiere, a.ligneDe(e.Debut)), max(derniere, a.ligneDe(a.finBloc(i)))
 		}
 	}
+	return premiere, derniere
+}
 
-	// chevron rend le premier « > » de la ligne.
-	chevron := func(l lineRange) (Marque, bool) {
-		for k := a.marqueDepuis(l.start); k < len(a.carte.Marques); k++ {
-			m := a.carte.Marques[k]
-			if m.Debut >= l.end || !dePrefixe(m.Genre) {
-				break
-			}
-			if m.Genre == MarqueCitation {
-				return m, true
-			}
+// chevron rend le premier « > » de la ligne.
+func (a *Analyse) chevron(l lineRange) (Marque, bool) {
+	for k := a.marqueDepuis(l.start); k < len(a.carte.Marques); k++ {
+		m := a.carte.Marques[k]
+		if m.Debut >= l.end || !dePrefixe(m.Genre) {
+			break
 		}
-		return Marque{}, false
+		if m.Genre == MarqueCitation {
+			return m, true
+		}
 	}
+	return Marque{}, false
+}
 
-	retrait := -1
-	citees, autres := 0, 0
+// citees dit si les lignes sont déjà toutes en citation, les vides mises à part.
+func (a *Analyse) citees(premiere, derniere int) bool {
+	n := 0
 	for k := premiere; k <= derniere; k++ {
 		l := a.lignes[k]
-		if _, ok := chevron(l); ok {
-			citees++
+		if _, ok := a.chevron(l); ok {
+			n++
 		} else if !a.blancs(l.start, l.end) {
-			autres++
+			return false
 		}
+	}
+	return n > 0
+}
+
+// citer met les lignes touchées en citation, ou les en sort si elles y sont.
+//
+// La citation se combine avec les autres styles : « - a » devient « > - a ».
+// Le « > » se place au retrait le plus petit des lignes, pour qu'une liste
+// garde ses niveaux.
+func (a *Analyse) citer(debut, fin int) plan {
+	premiere, derniere := a.lignesACiter(debut, fin)
+
+	retrait := -1
+	for k := premiere; k <= derniere; k++ {
+		l := a.lignes[k]
 		if a.blancs(l.start, l.end) && premiere != derniere {
 			continue
 		}
@@ -971,13 +1037,13 @@ func (a *Analyse) citer(debut, fin int) plan {
 	if retrait > 3 && !a.dansListe(a.lignes[premiere].start) {
 		retrait = 0 // au-delà, « > » serait lu comme du code en retrait
 	}
-	p := plan{retire: citees > 0 && autres == 0}
+	p := plan{retire: a.citees(premiere, derniere)}
 	lignes := make([]ligneStyle, 0, derniere-premiere+1)
 	for k := premiere; k <= derniere; k++ {
 		l := ligneStyle{lineRange: a.lignes[k], souligne: -1}
 		if p.retire {
 			l.base = l.start
-			if m, ok := chevron(l.lineRange); ok {
+			if m, ok := a.chevron(l.lineRange); ok {
 				p.remplacer(m.Debut, m.Fin, "")
 				l.base = m.Fin
 			}
@@ -1010,15 +1076,11 @@ func parseNumbered(prefix string) (n int, delim byte, ok bool) {
 
 // --- Bloc de code -----------------------------------------------------------
 
-// blocDeCode entoure les lignes sélectionnées d'une paire de délimiteurs, ou
-// défait le bloc de code qui contient la sélection.
-func (a *Analyse) blocDeCode(debut, fin int) plan {
-	premiere, derniere := a.lignesTouchees(debut, fin)
+// lignesACoder rend les lignes que le bouton Bloc de code entourerait, ou, dans
+// bloc, l'élément qui contient déjà toute la sélection (-1 sinon).
+func (a *Analyse) lignesACoder(debut, fin int) (bloc, premiere, derniere int) {
+	premiere, derniere = a.lignesTouchees(debut, fin)
 	bas, haut := a.lignes[premiere].start, a.lignes[derniere].end
-
-	// longueur est celle des délimiteurs à écrire : plus longs que ceux que
-	// contient déjà le texte, qui sinon fermeraient le bloc.
-	longueur := 3
 	for i, e := range a.carte.Elements {
 		if e.Debut > haut {
 			break
@@ -1028,11 +1090,25 @@ func (a *Analyse) blocDeCode(debut, fin int) plan {
 		}
 		d, f := a.ligneDe(e.Debut), a.ligneDe(a.finBloc(i))
 		if e.Genre == ElementBlocCode && d <= premiere && derniere <= f {
-			return a.defaireBloc(i, debut, fin)
+			return i, premiere, derniere
 		}
 		// Un bloc ou un tableau pris en partie l'est en entier.
 		premiere, derniere = min(premiere, d), max(derniere, f)
 	}
+	return -1, premiere, derniere
+}
+
+// blocDeCode entoure les lignes sélectionnées d'une paire de délimiteurs, ou
+// défait le bloc de code qui contient la sélection.
+func (a *Analyse) blocDeCode(debut, fin int) plan {
+	bloc, premiere, derniere := a.lignesACoder(debut, fin)
+	if bloc >= 0 {
+		return a.defaireBloc(bloc, debut, fin)
+	}
+
+	// longueur est celle des délimiteurs à écrire : plus longs que ceux que
+	// contient déjà le texte, qui sinon fermeraient le bloc.
+	longueur := 3
 	for k := premiere; k <= derniere; k++ {
 		texte := strings.TrimLeft(a.texte(a.finCitation(a.lignes[k]), a.lignes[k].end), " \t")
 		if n := len(texte) - len(strings.TrimLeft(texte, "`")); n >= longueur {
