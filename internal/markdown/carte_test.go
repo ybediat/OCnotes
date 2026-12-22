@@ -253,3 +253,18 @@ func BenchmarkCarte(b *testing.B) {
 		_ = Cartographier(note).Binaire()
 	}
 }
+
+// goldmark range le tableau pris dans un titre souligné avant ce titre :
+// l'ordre de l'aperçu n'est pas celui de la source, mais la carte doit
+// rester lisible. Ces notes la faisaient planter.
+func TestCarteTableauDansUnTitre(t *testing.T) {
+	for _, note := range []string{"*ta*\n|\n-|\n_\n-", "**x***\n|\n-|\n;\n-", "[a](b)\n|\n-|\n;\n-"} {
+		fin := 0
+		for _, m := range Cartographier(note).Marques {
+			if m.Debut < fin || m.Fin <= m.Debut || m.Fin > len(note) {
+				t.Errorf("%q : marque %+v après %d", note, m, fin)
+			}
+			fin = m.Fin
+		}
+	}
+}

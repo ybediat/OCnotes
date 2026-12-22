@@ -594,6 +594,9 @@ func (c *cartographe) feuille(n ast.Node, i int, ctx contexte) int {
 	debut := l.At(0).Start
 	fin := c.sansBlancs(debut, l.At(l.Len()-1).Stop)
 
+	// Remis à zéro : goldmark peut ranger un tableau avant le titre qui le
+	// précède, et ce qui y a été lu est alors plus loin que ce bloc.
+	c.lu = 0
 	premiere := len(c.marques)
 	c.enLigne(n, false, i, ctx)
 	// Une balise peut courir sur plusieurs lignes (« [a](url\n"titre") ») : on
