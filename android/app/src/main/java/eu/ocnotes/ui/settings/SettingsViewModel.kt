@@ -66,6 +66,7 @@ data class SettingsUiState(
     val garderEcranAllumeLecture: Boolean = false,
     val garderEcranAllumeEdition: Boolean = false,
     val saisieAutomatiqueEdition: Boolean = true,
+    val editionVisuelle: Boolean = false,
     val policeInterface: PoliceInterface = PoliceInterface.LEXEND,
     val preparationModeLocal: Boolean = false,
     val planModeLocal: DetachPlanDto? = null,
@@ -95,6 +96,7 @@ class SettingsViewModel(
             garderEcranAllumeLecture = preferences.garderEcranAllumeLecture.value,
             garderEcranAllumeEdition = preferences.garderEcranAllumeEdition.value,
             saisieAutomatiqueEdition = preferences.saisieAutomatiqueEdition.value,
+            editionVisuelle = preferences.editionVisuelle.value,
             policeInterface = preferences.policeInterface.value,
         ),
     )
@@ -121,6 +123,11 @@ class SettingsViewModel(
         viewModelScope.launch {
             preferences.saisieAutomatiqueEdition.collect { v ->
                 _uiState.update { it.copy(saisieAutomatiqueEdition = v) }
+            }
+        }
+        viewModelScope.launch {
+            preferences.editionVisuelle.collect { v ->
+                _uiState.update { it.copy(editionVisuelle = v) }
             }
         }
         viewModelScope.launch {
@@ -394,6 +401,10 @@ class SettingsViewModel(
 
     fun definirSaisieAutomatiqueEdition(valeur: Boolean) {
         preferences.definirSaisieAutomatiqueEdition(valeur)
+    }
+
+    fun definirEditionVisuelle(valeur: Boolean) {
+        preferences.definirEditionVisuelle(valeur)
     }
 
     fun definirPoliceInterface(valeur: PoliceInterface) {

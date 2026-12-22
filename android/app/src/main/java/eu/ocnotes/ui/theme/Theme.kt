@@ -1,5 +1,7 @@
 package eu.ocnotes.ui.theme
 
+import android.content.Context
+import android.graphics.Typeface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -154,6 +156,13 @@ fun familleDePolice(police: PoliceInterface): FontFamily = when (police) {
     PoliceInterface.LEXEND -> PoliceOCnotes
     PoliceInterface.OPENDYSLEXIC -> PoliceOpenDyslexic
     PoliceInterface.SYSTEME -> FontFamily.Default
+}
+
+/** La même police pour un champ natif, gras compris (`res/font/famille_*.xml`). */
+fun typefaceDePolice(contexte: Context, police: PoliceInterface): Typeface = when (police) {
+    PoliceInterface.LEXEND -> contexte.resources.getFont(R.font.famille_lexend)
+    PoliceInterface.OPENDYSLEXIC -> contexte.resources.getFont(R.font.famille_opendyslexic)
+    PoliceInterface.SYSTEME -> Typeface.DEFAULT
 }
 
 private fun typographie(police: PoliceInterface) = Typography().let { defaut ->

@@ -437,6 +437,8 @@
     <string name="reglages_police_systeme">Fuente del sistema</string>
 
     <string name="reglages_edition_titre">Edición</string>
+    <string name="reglages_edition_visuelle_titre">Edición visual (experimental)</string>
+    <string name="reglages_edition_visuelle_explication">Muestra los títulos, la negrita, la cursiva, el tachado y el código con formato mientras escribes. Las marcas de Markdown reaparecen bajo el cursor. Se aplica a la próxima nota que abras.</string>
     <string name="reglages_garder_ecran_lecture_titre">Mantener la pantalla encendida al leer</string>
     <string name="reglages_garder_ecran_lecture_explication">Evita que la pantalla se apague mientras consultas una nota en vista previa.</string>
     <string name="reglages_garder_ecran_edition_titre">Mantener la pantalla encendida al editar</string>
