@@ -39,6 +39,16 @@ class PreferencesAffichageTest {
     }
 
     @Test
+    fun `l edition visuelle est desactivee par defaut et persiste une fois choisie`() {
+        val stockage = StockageMemoire()
+        assertFalse(PreferencesAffichage(stockage).editionVisuelle.value)
+
+        PreferencesAffichage(stockage).definirEditionVisuelle(true)
+
+        assertTrue(PreferencesAffichage(stockage).editionVisuelle.value)
+    }
+
+    @Test
     fun `la taille de lecture vaut cent pour cent par defaut`() {
         assertEquals(100, PreferencesAffichage(StockageMemoire()).tailleLecture.value)
     }

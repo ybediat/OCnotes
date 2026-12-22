@@ -111,7 +111,7 @@ internal class ColorationFenetre(
     private val vue: EditText,
     private var couleur: Int,
     private val onColoration: (spans: Int, ms: Double) -> Unit = { _, _ -> },
-) {
+) : Habillage {
     private var balises = Balises.AUCUNE
 
     /** Fenêtre actuellement colorée, `[debut, fin)` ; vide quand `fin <= debut`. */
@@ -126,7 +126,7 @@ internal class ColorationFenetre(
     private var calculee = false
 
     /** Recale la fenêtre sur l'écran. [force] la recolore même si elle couvre déjà l'écran. */
-    fun suivre(force: Boolean = false) {
+    override fun suivre(force: Boolean) {
         val layout = vue.layout ?: return
         val editable = vue.text ?: return
         if (layout.lineCount == 0) return
@@ -155,14 +155,14 @@ internal class ColorationFenetre(
     }
 
     /** Nouvelle carte des balises, pour le texte exact du champ. */
-    fun recevoir(nouvelles: Balises) {
-        balises = nouvelles.copie()
+    override fun recevoir(balises: Balises, visuelle: CarteVisuelle) {
+        this.balises = balises.copie()
         val editable = vue.text ?: return
-        if (calculee) mesurer { colorerCode(editable, debut, fin, couleur, balises) } else suivre(force = true)
+        if (calculee) mesurer { colorerCode(editable, debut, fin, couleur, this.balises) } else suivre(force = true)
     }
 
     /** À appeler pour chaque modification : décale la fenêtre et les balises connues. */
-    fun apresModification(editable: Editable, depart: Int, avant: Int, apres: Int) {
+    override fun apresModification(editable: Editable, depart: Int, avant: Int, apres: Int) {
         balises.decaler(depart, avant, apres)
         if (!calculee) return
         // Gros collage, annulation d'une grosse suppression, mise en forme de
@@ -184,9 +184,9 @@ internal class ColorationFenetre(
         fin = nouvelle.second.coerceIn(debut, editable.length)
     }
 
-    fun changerCouleur(nouvelle: Int) {
-        if (nouvelle == couleur) return
-        couleur = nouvelle
+    override fun changerCouleurs(couleurs: CouleursVisuelles) {
+        if (couleurs.balise == couleur) return
+        couleur = couleurs.balise
         suivre(force = true)
     }
 

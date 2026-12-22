@@ -703,7 +703,7 @@ private fun ZoneSaisie(
                 }
                 val instantane = sessionNative.instantane() ?: return@collectLatest
                 viewModel.analyser(instantane.texte, instantane.revision)?.let {
-                    sessionNative.colorer(it.revision, it.balises)
+                    sessionNative.colorer(it.revision, it.balises, it.visuelle)
                 }
             }
         }
@@ -744,6 +744,7 @@ private fun ZoneSaisie(
                 // Un `.txt` n'est pas interprété : y colorer un `#` ou un `*`
                 // ferait croire à une mise en forme qui n'existera pas.
                 colorationCode = !etat.texteBrut,
+                policeVisuelle = etat.policeVisuelle.takeUnless { etat.texteBrut },
                 // Même raison : dans un `.txt`, un `- ` n'ouvre aucune liste.
                 suiteListes = !etat.texteBrut,
                 indication = stringResource(R.string.editeur_saisie_vide),

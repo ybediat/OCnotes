@@ -436,6 +436,8 @@
     <string name="reglages_police_systeme">Police du système</string>
 
     <string name="reglages_edition_titre">Édition</string>
+    <string name="reglages_edition_visuelle_titre">Édition visuelle (expérimental)</string>
+    <string name="reglages_edition_visuelle_explication">Affiche les titres, le gras, l\'italique, le texte barré et le code mis en forme pendant l\'écriture. Les balises Markdown réapparaissent sous le curseur. S\'applique à la prochaine note ouverte.</string>
     <string name="reglages_garder_ecran_lecture_titre">Garder l\'écran allumé en lecture</string>
     <string name="reglages_garder_ecran_lecture_explication">Empêche l\'écran de s\'éteindre lors de la consultation d\'une note en aperçu.</string>
     <string name="reglages_garder_ecran_edition_titre">Garder l\'écran allumé en édition</string>

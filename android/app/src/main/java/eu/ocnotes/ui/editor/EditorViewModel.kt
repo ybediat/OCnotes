@@ -15,6 +15,7 @@ import eu.ocnotes.data.FormatAction
 import eu.ocnotes.data.NoteBlockDto
 import eu.ocnotes.data.OCnotesException
 import eu.ocnotes.data.OCnotesRepository
+import eu.ocnotes.data.PoliceInterface
 import eu.ocnotes.ui.common.MAX_OCCURRENCES
 import eu.ocnotes.ui.common.Texte
 import eu.ocnotes.ui.common.texte
@@ -22,6 +23,7 @@ import eu.ocnotes.ui.common.trouverOccurrences
 import eu.ocnotes.sync.SyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +159,8 @@ data class EditorUiState(
     val garderEcranAllumeEdition: Boolean = false,
     /** Lu une fois à l'ouverture, comme les réglages d'écran allumé. */
     val saisieAutomatique: Boolean = true,
+    /** Police de l'édition visuelle, `null` si l'option est désactivée. Lue à l'ouverture. */
+    val policeVisuelle: PoliceInterface? = null,
 ) {
     /**
      * Vrai quand le texte saisi peut être écrit dans la note sans risquer de la
@@ -283,6 +287,7 @@ class EditorViewModel(
     garderEcranAllumeLecture: Boolean = false,
     garderEcranAllumeEdition: Boolean = false,
     saisieAutomatique: Boolean = true,
+    policeVisuelle: PoliceInterface? = null,
 ) : ViewModel() {
 
     private val nom = chemin.substringAfterLast('/')
@@ -307,6 +312,7 @@ class EditorViewModel(
             garderEcranAllumeLecture = garderEcranAllumeLecture,
             garderEcranAllumeEdition = garderEcranAllumeEdition,
             saisieAutomatique = saisieAutomatique,
+            policeVisuelle = policeVisuelle,
             // Lu une fois à l'ouverture, comme le format : le mode
             // ne change pas pendant qu'une note est en train de s'éditer.
             modeLocal = repository.mode.value == AppMode.LOCAL,
@@ -641,7 +647,13 @@ class EditorViewModel(
     )
 
     /** L'analyse de la note affichée, avec la révision du texte analysé. */
-    internal class AnalyseCourante(val revision: Long, val note: AnalyseNote, val balises: Balises)
+    internal class AnalyseCourante(
+        val revision: Long,
+        val note: AnalyseNote,
+        val balises: Balises,
+        /** Vide quand l'édition visuelle est désactivée. */
+        val visuelle: CarteVisuelle,
+    )
 
     private val _analyse = MutableStateFlow<AnalyseCourante?>(null)
     internal val analyse: StateFlow<AnalyseCourante?> = _analyse.asStateFlow()
@@ -664,11 +676,17 @@ class EditorViewModel(
             Log.w(TAG, "analyse impossible", e) // i18n-ok : trace de diagnostic
             return@withLock null
         }
+        val visuelle = if (_uiState.value.policeVisuelle == null) {
+            CarteVisuelle.AUCUNE
+        } else {
+            // Le décodage d'une grosse note prendrait une part d'image.
+            withContext(NonCancellable + Dispatchers.Default) { CarteVisuelle.lire(note.carte) }
+        }
         if (perimee()) {
             note.fermer()
             return@withLock null
         }
-        AnalyseCourante(revision, note, Balises.lire(note.carte)).also(::remplacerAnalyse)
+        AnalyseCourante(revision, note, Balises.lire(note.carte), visuelle).also(::remplacerAnalyse)
     }
 
     private fun remplacerAnalyse(nouvelle: AnalyseCourante?) {
@@ -1207,6 +1225,9 @@ class EditorViewModel(
                         garderEcranAllumeLecture = container.preferencesAffichage.garderEcranAllumeLecture.value,
                         garderEcranAllumeEdition = container.preferencesAffichage.garderEcranAllumeEdition.value,
                         saisieAutomatique = container.preferencesAffichage.saisieAutomatiqueEdition.value,
+                        policeVisuelle = container.preferencesAffichage.run {
+                            policeInterface.value.takeIf { editionVisuelle.value }
+                        },
                     )
                 }
             }

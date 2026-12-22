@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.DrawableCompat
+import eu.ocnotes.data.PoliceInterface
+import eu.ocnotes.ui.theme.typefaceDePolice
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -85,7 +87,7 @@ class SessionEditeurNatif {
     private var revision: Long = 0
 
     /** Posée par [EditeurNatif] avec le champ ; `null` sans coloration. */
-    internal var coloration: ColorationFenetre? = null
+    internal var coloration: Habillage? = null
 
     @MainThread
     fun instantane(): InstantaneEditeurNatif? = champ?.let { vue ->
@@ -104,9 +106,9 @@ class SessionEditeurNatif {
 
     /** Colore les balises, si elles ont été calculées sur le texte affiché. */
     @MainThread
-    internal fun colorer(revisionAttendue: Long, balises: Balises) {
+    internal fun colorer(revisionAttendue: Long, balises: Balises, visuelle: CarteVisuelle = CarteVisuelle.AUCUNE) {
         if (!revisionNativeToujoursCourante(revisionAttendue, revision)) return
-        coloration?.recevoir(balises)
+        coloration?.recevoir(balises, visuelle)
     }
 
     @MainThread
@@ -452,6 +454,11 @@ fun EditeurNatif(
     onPret: () -> Unit = {},
     colorationCode: Boolean = false,
     onColoration: (spans: Int, ms: Double) -> Unit = { _, _ -> },
+    /**
+     * Police de l'édition visuelle ([HabillageVisuel]), ou `null` pour montrer
+     * le Markdown tel quel. Lue à la création du champ. Demande [colorationCode].
+     */
+    policeVisuelle: PoliceInterface? = null,
     /** Entrée poursuit les listes Markdown (voir [suiteDeListe]). Faux pour un `.txt`. */
     suiteListes: Boolean = false,
     onSelection: (debut: Int, fin: Int) -> Unit = { _, _ -> },
@@ -469,6 +476,10 @@ fun EditeurNatif(
     val couleurCode = androidx.compose.material3.MaterialTheme.colorScheme.tertiary
         .copy(alpha = COLORATION_ALPHA)
         .toArgb()
+    val couleursVisuelles = CouleursVisuelles(
+        balise = couleurCode,
+        fondCode = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.toArgb(),
+    )
     val densite = LocalDensity.current
     val paddingHorizontal = with(densite) { 20.dp.roundToPx() }
     val paddingTop = with(densite) { 8.dp.roundToPx() }
@@ -513,6 +524,18 @@ fun EditeurNatif(
                         // Valeur de la sonde mesurée : la modifier change le coût
                         // du StaticLayout initial sur les 8 853 lignes.
                         setLineSpacing(0f, 1.35f)
+                        if (policeVisuelle != null) {
+                            typeface = typefaceDePolice(context, policeVisuelle)
+                            // Le corps de texte de l'aperçu ; ces polices sont
+                            // plus hautes que la chasse fixe.
+                            textSize = 16f
+                            setLineSpacing(0f, 1.2f)
+                            setEditableFactory(
+                                object : Editable.Factory() {
+                                    override fun newEditable(source: CharSequence): Editable = TexteVisuel(source)
+                                },
+                            )
+                        }
                         setTextColor(couleurTexte)
                         setHintTextColor(couleurIndication)
                         setBackgroundColor(couleurFond)
@@ -529,6 +552,7 @@ fun EditeurNatif(
                         // déduit les boutons à surligner dans la barre.
                         (this as? ChampEditeur)?.surSelection = { debut, fin ->
                             selectionCourante.value(debut, fin)
+                            session.coloration?.curseurDeplace()
                         }
                         isSaveEnabled = false
                         teinterCurseur(couleurCurseur)
@@ -549,7 +573,11 @@ fun EditeurNatif(
                             )
 
                             if (colorationCode) {
-                                session.coloration = ColorationFenetre(this@apply, couleurCode, onColoration)
+                                session.coloration = if (policeVisuelle != null) {
+                                    HabillageVisuel(this@apply, couleursVisuelles)
+                                } else {
+                                    ColorationFenetre(this@apply, couleurCode, onColoration)
+                                }
                             }
 
                             session.attacher(this@apply, revisionInitiale)
@@ -660,7 +688,7 @@ fun EditeurNatif(
                     champ.setBackgroundColor(couleurFond)
                     champ.highlightColor = couleurSelection
                     champ.teinterCurseur(couleurCurseur)
-                    session.coloration?.changerCouleur(couleurCode)
+                    session.coloration?.changerCouleurs(couleursVisuelles)
                 },
                 onRelease = { champ ->
                     champ.setOnScrollChangeListener(null)

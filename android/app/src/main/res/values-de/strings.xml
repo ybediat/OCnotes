@@ -414,6 +414,8 @@
     <string name="reglages_police_systeme">Systemschriftart</string>
 
     <string name="reglages_edition_titre">Bearbeitung</string>
+    <string name="reglages_edition_visuelle_titre">Visuelle Bearbeitung (experimentell)</string>
+    <string name="reglages_edition_visuelle_explication">Zeigt Überschriften, fetten, kursiven und durchgestrichenen Text sowie Code beim Schreiben formatiert an. Die Markdown-Zeichen erscheinen unter dem Cursor wieder. Gilt ab der nächsten geöffneten Notiz.</string>
     <string name="reglages_garder_ecran_lecture_titre">Bildschirm beim Lesen eingeschaltet lassen</string>
     <string name="reglages_garder_ecran_lecture_explication">Verhindert, dass sich der Bildschirm ausschaltet, während eine Notiz in der Vorschau angezeigt wird.</string>
     <string name="reglages_garder_ecran_edition_titre">Bildschirm beim Bearbeiten eingeschaltet lassen</string>

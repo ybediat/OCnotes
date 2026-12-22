@@ -240,6 +240,12 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.titleSmall,
             )
             OptionBascule(
+                titre = stringResource(R.string.reglages_edition_visuelle_titre),
+                detail = stringResource(R.string.reglages_edition_visuelle_explication),
+                actif = etat.editionVisuelle,
+                onChangement = viewModel::definirEditionVisuelle,
+            )
+            OptionBascule(
                 titre = stringResource(R.string.reglages_garder_ecran_lecture_titre),
                 detail = stringResource(R.string.reglages_garder_ecran_lecture_explication),
                 actif = etat.garderEcranAllumeLecture,

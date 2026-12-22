@@ -104,6 +104,7 @@ class PreferencesAffichage internal constructor(
     private val _saisieAutomatiqueEdition = MutableStateFlow(
         stockage.lireBooleen(CLE_SAISIE_AUTOMATIQUE_EDITION, true),
     )
+    private val _editionVisuelle = MutableStateFlow(stockage.lireBooleen(CLE_EDITION_VISUELLE, false))
     private val _policeInterface = MutableStateFlow(
         PoliceInterface.depuis(stockage.lireChaine(CLE_POLICE_INTERFACE)),
     )
@@ -156,6 +157,13 @@ class PreferencesAffichage internal constructor(
      */
     val saisieAutomatiqueEdition: StateFlow<Boolean> = _saisieAutomatiqueEdition.asStateFlow()
 
+    /**
+     * Vrai si l'éditeur cache les balises Markdown et montre leur effet.
+     * Expérimental, donc désactivé par défaut. S'applique à la prochaine note
+     * ouverte.
+     */
+    val editionVisuelle: StateFlow<Boolean> = _editionVisuelle.asStateFlow()
+
     /** Police de l'interface ; Lexend reste le choix par défaut des installations existantes. */
     val policeInterface: StateFlow<PoliceInterface> = _policeInterface.asStateFlow()
 
@@ -189,6 +197,11 @@ class PreferencesAffichage internal constructor(
     fun definirSaisieAutomatiqueEdition(valeur: Boolean) {
         _saisieAutomatiqueEdition.value = valeur
         stockage.ecrireBooleen(CLE_SAISIE_AUTOMATIQUE_EDITION, valeur)
+    }
+
+    fun definirEditionVisuelle(valeur: Boolean) {
+        _editionVisuelle.value = valeur
+        stockage.ecrireBooleen(CLE_EDITION_VISUELLE, valeur)
     }
 
     fun definirPoliceInterface(valeur: PoliceInterface) {
@@ -266,6 +279,7 @@ class PreferencesAffichage internal constructor(
         const val CLE_GARDER_ECRAN_ALLUME_LECTURE = "garder_ecran_allume_lecture"
         const val CLE_GARDER_ECRAN_ALLUME_EDITION = "garder_ecran_allume_edition"
         const val CLE_SAISIE_AUTOMATIQUE_EDITION = "saisie_automatique_edition"
+        const val CLE_EDITION_VISUELLE = "edition_visuelle"
         const val CLE_POLICE_INTERFACE = "police_interface"
         const val CLE_TAILLE_LECTURE = "taille_texte_lecture"
         const val QUOTA_CACHE_DEFAUT = 250L * 1024 * 1024
