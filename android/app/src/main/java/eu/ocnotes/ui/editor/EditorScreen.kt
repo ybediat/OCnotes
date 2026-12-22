@@ -78,7 +78,9 @@ import eu.ocnotes.ui.common.ChargementPleinEcran
 import eu.ocnotes.ui.common.EtatVide
 import eu.ocnotes.ui.common.resoudre
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 
 /**
@@ -102,7 +104,11 @@ fun EditorScreen(
 ) {
     val etat by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val sessionNative = remember(chemin) { SessionEditeurNatif() }
+    // `chargements` en clé : une note rechargée dans un autre encodage a besoin
+    // d'un champ neuf. Quand le rechargement tient dans une seule image, rien
+    // d'autre ne le recréerait : l'ancien texte resterait dedans, sous une
+    // attente que plus aucun premier dessin ne viendrait lever.
+    val sessionNative = remember(chemin, etat.chargements) { SessionEditeurNatif() }
     // `chargements` en clé : une note rechargée dans un autre encodage ne doit
     // pas retrouver la photo du champ d'avant, décodée autrement.
     var dernierInstantaneNatif by remember(chemin, viewModel, etat.chargements) {
@@ -143,10 +149,17 @@ fun EditorScreen(
     // frappe, cette lambda forcerait la recomposition de l'`AndroidView` natif
     // et le réglage des styles qu'elle porte, alors que le champ se suffit.
     val onDetachementNatif: (InstantaneEditeurNatif) -> Unit = remember(chemin, viewModel, etat.chargements) {
-        { instantane ->
-            dernierInstantaneNatif = instantane
-            viewModel.enregistrerInstantaneNatif(instantane, survivreEcran = true)
+        val chargement = etat.chargements
+        val deposer = { instantane: InstantaneEditeurNatif ->
+            // Le champ d'avant un rechargement part après lui, avec un texte
+            // décodé autrement : le garder le remettrait à l'écran, et la
+            // frappe suivante l'écrirait dans la note.
+            if (chargement == viewModel.uiState.value.chargements) {
+                dernierInstantaneNatif = instantane
+                viewModel.enregistrerInstantaneNatif(instantane, survivreEcran = true)
+            }
         }
+        deposer
     }
 
     // Overlay d'attente tant que le champ natif n'a pas dessiné une fois. Sans
@@ -672,6 +685,40 @@ private fun ZoneSaisie(
     // `mutableStateOf` compare les ensembles : tant que le curseur reste dans
     // le même contexte, la frappe ne déclenche aucune recomposition.
     val actives = remember { mutableStateOf(emptySet<String>()) }
+    val selection = remember(sessionNative) { MutableStateFlow(restauration?.selection ?: SelectionEditeurNatif(0, 0)) }
+
+    // Un `.txt` n'est pas interprété : ni balises, ni boutons.
+    if (!etat.texteBrut) {
+        // L'analyse de la note suit la frappe, hors du thread principal. La
+        // première part avant même que le champ ne se dessine, pour que la
+        // couleur arrive avec le texte.
+        LaunchedEffect(viewModel, sessionNative, natifPret) {
+            if (!natifPret) {
+                viewModel.analyser(restauration?.texte ?: etat.document, restauration?.revision ?: 0)
+                return@LaunchedEffect
+            }
+            viewModel.revisionNative.collectLatest { revision ->
+                if (viewModel.analyse.value?.revision != revision) {
+                    delay(if (etat.document.length < GROSSE_NOTE) DELAI_ANALYSE_MS else DELAI_ANALYSE_GROSSE_NOTE_MS)
+                }
+                val instantane = sessionNative.instantane() ?: return@collectLatest
+                viewModel.analyser(instantane.texte, instantane.revision)?.let {
+                    sessionNative.colorer(it.revision, it.balises)
+                }
+            }
+        }
+        // Les boutons se recalculent quand le curseur bouge ou qu'une analyse
+        // arrive ; entre une frappe et son analyse, ils restent tels quels.
+        LaunchedEffect(viewModel, sessionNative) {
+            combine(selection, viewModel.analyse) { ou, analyse -> ou to analyse }
+                .collectLatest { (ou, analyse) ->
+                    if (analyse != null && analyse.revision == sessionNative.revisionCourante()) {
+                        val calculees = analyse.note.actives(ou.debut, ou.fin)
+                        if (analyse === viewModel.analyse.value) actives.value = calculees
+                    }
+                }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -706,9 +753,7 @@ private fun ZoneSaisie(
                 onMutation = viewModel::signalerMutationNative,
                 onAvantDetachement = onDetachementNatif,
                 onPret = onPretNatif,
-                onSelection = { texte, debut, fin ->
-                    if (!etat.texteBrut) actives.value = misesEnFormeActives(texte, debut, fin)
-                },
+                onSelection = { debut, fin -> selection.value = SelectionEditeurNatif(debut, fin) },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -743,8 +788,8 @@ private fun ZoneSaisie(
                 actions = etat.actions,
                 actives = { actives.value },
                 onAction = { action ->
-                    sessionNative.fenetre()?.let { fenetre ->
-                        viewModel.appliquer(action, fenetre) { resultat ->
+                    sessionNative.instantane()?.let { instantane ->
+                        viewModel.appliquer(action, instantane) { resultat ->
                             sessionNative.appliquerRemplacement(
                                 revisionAttendue = resultat.revisionSource,
                                 remplacement = resultat.remplacement,
@@ -955,6 +1000,17 @@ private const val LIGNES_AVANT_COURANTE = 2
  * propre anti-rebond dans `SyncScheduler`.
  */
 private const val DELAI_ENREGISTREMENT_MS = 700L
+
+/** Pause dans la frappe avant de relire les balises : à peine plus qu'une image. */
+private const val DELAI_ANALYSE_MS = 30L
+
+/**
+ * Au-delà de [GROSSE_NOTE] caractères, l'analyse coûte des dizaines de
+ * millisecondes : elle attend une vraie pause au lieu de courir après chaque
+ * touche.
+ */
+private const val DELAI_ANALYSE_GROSSE_NOTE_MS = 200L
+private const val GROSSE_NOTE = 50_000
 
 /**
  * Hauteur d'une ligne de texte de l'aperçu, en pixels, pour juger qu'une ligne

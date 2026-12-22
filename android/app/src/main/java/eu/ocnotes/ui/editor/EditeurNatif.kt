@@ -57,10 +57,6 @@ private const val DELAI_RECHERCHE_POIGNEES_MS = 250L
 private const val TAG_EDITEUR = "OCnotes.Editeur"
 private const val ESSAIS_RECHERCHE_POIGNEES = 8
 
-private class ReferenceColoration {
-    var valeur: ColorationFenetre? = null
-}
-
 /** Sélection exprimée dans les offsets UTF-16 natifs d'Android et de Compose. */
 data class SelectionEditeurNatif(val debut: Int, val fin: Int)
 
@@ -88,6 +84,9 @@ class SessionEditeurNatif {
     private var champ: EditText? = null
     private var revision: Long = 0
 
+    /** Posée par [EditeurNatif] avec le champ ; `null` sans coloration. */
+    internal var coloration: ColorationFenetre? = null
+
     @MainThread
     fun instantane(): InstantaneEditeurNatif? = champ?.let { vue ->
         InstantaneEditeurNatif(
@@ -99,27 +98,15 @@ class SessionEditeurNatif {
         )
     }
 
-    /**
-     * Portion du texte à confier à une mise en forme (voir [fenetreMiseEnForme]).
-     *
-     * Seule la tranche est copiée hors de l'`Editable` : [instantane]
-     * photographierait les 285 ko pour une action qui n'en lit que trois lignes.
-     */
+    /** La révision du texte affiché, à comparer à celle d'un calcul fait dessus. */
     @MainThread
-    fun fenetre(): FenetreNatif? = champ?.let { vue ->
-        val texte = vue.text
-        val selection = SelectionEditeurNatif(
-            vue.selectionStart.coerceIn(0, texte.length),
-            vue.selectionEnd.coerceIn(0, texte.length),
-        )
-        val bornes = fenetreMiseEnForme(texte, selection.debut, selection.fin)
-        FenetreNatif(
-            texte = texte.subSequence(bornes.debut, bornes.fin).toString(),
-            debut = bornes.debut,
-            fin = bornes.fin,
-            selection = selection,
-            revision = revision,
-        )
+    fun revisionCourante(): Long = revision
+
+    /** Colore les balises, si elles ont été calculées sur le texte affiché. */
+    @MainThread
+    internal fun colorer(revisionAttendue: Long, balises: Balises) {
+        if (!revisionNativeToujoursCourante(revisionAttendue, revision)) return
+        coloration?.recevoir(balises)
     }
 
     @MainThread
@@ -429,6 +416,7 @@ class SessionEditeurNatif {
             .hideSoftInputFromWindow(vue.windowToken, 0)
         vue.clearFocus()
         champ = null
+        coloration = null
     }
 }
 
@@ -466,7 +454,7 @@ fun EditeurNatif(
     onColoration: (spans: Int, ms: Double) -> Unit = { _, _ -> },
     /** Entrée poursuit les listes Markdown (voir [suiteDeListe]). Faux pour un `.txt`. */
     suiteListes: Boolean = false,
-    onSelection: (texte: CharSequence, debut: Int, fin: Int) -> Unit = { _, _, _ -> },
+    onSelection: (debut: Int, fin: Int) -> Unit = { _, _ -> },
 ) {
     val couleurTexte = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.toArgb()
     val couleurIndication =
@@ -487,13 +475,13 @@ fun EditeurNatif(
     val paddingBottom = with(densite) { 48.dp.roundToPx() }
     val margeRognage = with(densite) { 8.dp.roundToPx() }
     val mutationCourante = rememberUpdatedState(onMutation)
-    val detachementCourant = rememberUpdatedState(onAvantDetachement)
+    // Celui de la première composition de la session, jamais un plus récent :
+    // quand la note est rechargée, le champ qui part doit s'adresser au
+    // chargement dont il vient, pas à celui qui le remplace.
+    val detachement = remember(session) { onAvantDetachement }
     val pretCourant = rememberUpdatedState(onPret)
     val selectionCourante = rememberUpdatedState(onSelection)
     var defilement by remember(session) { mutableStateOf(EtatDefilementNatif()) }
-    // Posée par `factory`, lue par `update` : une référence, jamais un état
-    // Compose — la lire ne doit rien recomposer.
-    val coloration = remember(session) { ReferenceColoration() }
 
     key(session) {
         Box(modifier = modifier) {
@@ -540,7 +528,7 @@ fun EditeurNatif(
                         // Chaque mouvement du curseur remonte à l'écran, qui en
                         // déduit les boutons à surligner dans la barre.
                         (this as? ChampEditeur)?.surSelection = { debut, fin ->
-                            selectionCourante.value(text, debut, fin)
+                            selectionCourante.value(debut, fin)
                         }
                         isSaveEnabled = false
                         teinterCurseur(couleurCurseur)
@@ -561,7 +549,7 @@ fun EditeurNatif(
                             )
 
                             if (colorationCode) {
-                                coloration.valeur = ColorationFenetre(this@apply, couleurCode, onColoration)
+                                session.coloration = ColorationFenetre(this@apply, couleurCode, onColoration)
                             }
 
                             session.attacher(this@apply, revisionInitiale)
@@ -597,8 +585,8 @@ fun EditeurNatif(
                                         } else {
                                             -1
                                         }
-                                        // Seules les lignes touchées sont relues.
-                                        val suivi = coloration.valeur ?: return
+                                        // Les balises connues restent en face de leur texte.
+                                        val suivi = session.coloration ?: return
                                         (s as? Editable)?.let { suivi.apresModification(it, start, before, count) }
                                     }
 
@@ -637,7 +625,7 @@ fun EditeurNatif(
                             )
                             setOnScrollChangeListener { _, _, _, _, _ ->
                                 defilement = etatDefilementNatif()
-                                coloration.valeur?.suivre()
+                                session.coloration?.suivre()
                             }
                             onInitialise(this@apply, debutInitialisation)
                             post {
@@ -652,7 +640,7 @@ fun EditeurNatif(
                                             .removeOnPreDrawListener(this)
                                         // La mise en page existe enfin : on sait ce
                                         // qui est à l'écran.
-                                        coloration.valeur?.suivre(force = true)
+                                        session.coloration?.suivre(force = true)
                                         pretCourant.value()
                                         return true
                                     }
@@ -672,11 +660,11 @@ fun EditeurNatif(
                     champ.setBackgroundColor(couleurFond)
                     champ.highlightColor = couleurSelection
                     champ.teinterCurseur(couleurCurseur)
-                    coloration.valeur?.changerCouleur(couleurCode)
+                    session.coloration?.changerCouleur(couleurCode)
                 },
                 onRelease = { champ ->
                     champ.setOnScrollChangeListener(null)
-                    session.instantane()?.let { detachementCourant.value(it) }
+                    session.instantane()?.let { detachement(it) }
                     session.detacher(champ)
                 },
             )

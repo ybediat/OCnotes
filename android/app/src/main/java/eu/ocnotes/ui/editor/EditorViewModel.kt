@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import eu.ocnotes.AppContainer
 import eu.ocnotes.R
+import eu.ocnotes.data.AnalyseNote
 import eu.ocnotes.data.AppMode
 import eu.ocnotes.data.BlockKind
 import eu.ocnotes.data.FormatAction
@@ -519,6 +520,7 @@ class EditorViewModel(
         revisionNativeDeSortie = null
         instantaneNatifConserve = null
         _revisionNative.value = 0
+        remplacerAnalyse(null)
         _uiState.update {
             it.copy(
                 chargement = true,
@@ -638,60 +640,90 @@ class EditorViewModel(
         val selection: SelectionEditeurNatif,
     )
 
+    /** L'analyse de la note affichée, avec la révision du texte analysé. */
+    internal class AnalyseCourante(val revision: Long, val note: AnalyseNote, val balises: Balises)
+
+    private val _analyse = MutableStateFlow<AnalyseCourante?>(null)
+    internal val analyse: StateFlow<AnalyseCourante?> = _analyse.asStateFlow()
+    private val verrouAnalyse = Mutex()
+
     /**
-     * Applique une action de mise en forme à une fenêtre de lignes, sans jamais
-     * conserver l'Editable.
+     * Analyse le texte affiché, ou rend l'analyse déjà faite à cette révision.
+     * `null` si le texte a changé entre-temps, ou s'il n'a pas pu être lu : la
+     * note se passe alors de coloration, pas de saisie.
+     */
+    internal suspend fun analyser(texte: String, revision: Long): AnalyseCourante? = verrouAnalyse.withLock {
+        val chargement = _uiState.value.chargements
+        fun perimee() = revision != _revisionNative.value || chargement != _uiState.value.chargements
+        if (perimee()) return@withLock null
+        _analyse.value?.let { if (it.revision == revision) return@withLock it }
+
+        val note = try {
+            repository.analyserNote(nom, texte)
+        } catch (e: OCnotesException) {
+            Log.w(TAG, "analyse impossible", e) // i18n-ok : trace de diagnostic
+            return@withLock null
+        }
+        if (perimee()) {
+            note.fermer()
+            return@withLock null
+        }
+        AnalyseCourante(revision, note, Balises.lire(note.carte)).also(::remplacerAnalyse)
+    }
+
+    private fun remplacerAnalyse(nouvelle: AnalyseCourante?) {
+        val ancienne = _analyse.value
+        _analyse.value = nouvelle
+        ancienne?.note?.fermer()
+    }
+
+    /**
+     * Applique une action de mise en forme au texte affiché, photographié dans
+     * [instantane].
      *
-     * Go ne reçoit que les lignes sélectionnées et une ligne de contexte de
-     * chaque côté ; son résultat remplace cette fenêtre, et elle seule. Le
-     * résultat est **identique** à celui d'une mise en forme du document entier
-     * — `TestFenetreEquivautAuDocumentEntier` le prouve, voir
-     * [fenetreMiseEnForme] pour la règle.
-     *
-     * Le cœur du contrat : les bornes de sélection partent telles quelles, et
-     * celles renvoyées par Go sont réappliquées telles quelles, au décalage de
-     * la fenêtre près. Android et Go comptent tous deux en unités UTF-16 : pas
-     * de conversion, dans aucun sens.
+     * Le calcul se fait sur l'analyse de la note, la même que celle de l'aperçu
+     * et des boutons surlignés. Les bornes de sélection partent et reviennent
+     * telles quelles : Android et Go comptent tous deux en unités UTF-16.
      */
     fun appliquer(
         action: FormatAction,
-        fenetre: FenetreNatif,
+        instantane: InstantaneEditeurNatif,
         onAppliquer: (FormatNatifApplique) -> Unit,
     ) {
         viewModelScope.launch {
             try {
-                val apres = repository.applyFormat(
-                    text = fenetre.texte,
-                    start = fenetre.selection.debut - fenetre.debut,
-                    end = fenetre.selection.fin - fenetre.debut,
+                val analyse = analyser(instantane.texte, instantane.revision) ?: return@launch
+                val edition = repository.formater(
+                    analyse.note,
+                    start = instantane.selection.debut,
+                    end = instantane.selection.fin,
                     action = action,
                 )
-                if (!revisionNativeToujoursCourante(fenetre.revision, _revisionNative.value)) {
-                    return@launch
-                }
-                // Une fenêtre reste petite, sauf sur une sélection de tout le
-                // document : le diff reste hors du thread principal.
+                // Hors du thread principal : une action sur toute la note en
+                // relit la plus grande part.
                 val local = withContext(Dispatchers.Default) {
-                    calculerRemplacementNatif(fenetre.texte, apres.text)
+                    calculerRemplacementNatif(
+                        instantane.texte.substring(edition.from, edition.to),
+                        edition.text,
+                    )
                 }
-                if (!revisionNativeToujoursCourante(fenetre.revision, _revisionNative.value)) {
+                if (!revisionNativeToujoursCourante(instantane.revision, _revisionNative.value)) {
                     return@launch
                 }
                 onAppliquer(
                     FormatNatifApplique(
-                        revisionSource = fenetre.revision,
+                        revisionSource = instantane.revision,
                         remplacement = RemplacementNatif(
-                            debut = local.debut + fenetre.debut,
-                            fin = local.fin + fenetre.debut,
+                            debut = local.debut + edition.from,
+                            fin = local.fin + edition.from,
                             texte = local.texte,
                         ),
-                        selection = SelectionEditeurNatif(
-                            apres.start + fenetre.debut,
-                            apres.end + fenetre.debut,
-                        ),
+                        selection = SelectionEditeurNatif(edition.start, edition.end),
                     ),
                 )
             } catch (e: OCnotesException) {
+                // Une frappe pendant le calcul a remplacé l'analyse : rien à dire.
+                if (!revisionNativeToujoursCourante(instantane.revision, _revisionNative.value)) return@launch
                 // Une action inconnue est un bug de version, pas une panne :
                 // on le dit sans dramatiser et sans toucher au texte.
                 _uiState.update { it.copy(erreur = e.texte()) }
@@ -1126,6 +1158,7 @@ class EditorViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        remplacerAnalyse(null)
         // Filet de sécurité : l'écran peut disparaître autrement que par le
         // bouton retour (processus recyclé, navigation profonde). Le champ est
         // déjà détaché par `onRelease` : le dernier instantané conservé est

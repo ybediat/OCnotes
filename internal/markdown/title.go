@@ -1,6 +1,15 @@
 package markdown
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// titlePrefixRe reconnaît ce qui précède le texte d'une ligne : retrait, puis
+// titre, puce, case, numéro ou citation.
+var titlePrefixRe = regexp.MustCompile(`^[ \t]*((?:#{1,6} )|(?:[-*+] \[[ xX]\] )|(?:[-*+] )|(?:\d{1,9}[.)] )|(?:> ))?`)
+
+const fence = "```"
 
 // Title extrait un titre lisible d'une note.
 //
@@ -27,8 +36,8 @@ func Title(text string) string {
 			continue
 		}
 
-		_, prefix, rest := splitLine(line)
-		rest = strings.TrimSpace(rest)
+		prefix := titlePrefixRe.FindStringSubmatch(line)[1]
+		rest := strings.TrimSpace(titlePrefixRe.ReplaceAllString(line, ""))
 		if rest == "" {
 			continue
 		}

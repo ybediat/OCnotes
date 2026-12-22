@@ -3,6 +3,7 @@ package eu.ocnotes.data
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1049,28 +1050,26 @@ class OCnotesRepository(
     }
 
     /**
-     * Applique une action de mise en forme.
+     * Analyse une note Markdown pour la saisie. À fermer quand une autre la
+     * remplace ([AnalyseNote.fermer]).
      *
-     * [start] et [end] sont les bornes de `TextFieldValue.selection`, en
-     * unités de code UTF-16, transmises **sans aucune conversion**. Le
-     * résultat se réapplique de la même façon. Convertir en octets casserait
-     * le curseur dès la première note accentuée : un « é » fait 2 octets mais
-     * 1 unité UTF-16, un emoji en fait 4 pour 2 unités.
-     *
-     * Une sélection inversée (glissée de droite à gauche, `start > end`) est
-     * remise à l'endroit par le cœur Go : rien à faire ici non plus.
+     * Non annulable : une analyse abandonnée en route resterait en mémoire
+     * côté Go sans que personne ne puisse la fermer.
      */
-    suspend fun applyFormat(
-        text: String,
-        start: Int,
-        end: Int,
-        action: FormatAction,
-    ): FormatResultDto {
-        val request = encoder(
-            FormatRequestDto(text = text, start = start, end = end, action = action.id),
-        )
-        return callJson { it.applyFormatJSON(request) }
+    suspend fun analyserNote(name: String, content: String): AnalyseNote = withContext(NonCancellable) {
+        call {
+            val analyse = it.analyzeNote(name, content)
+            AnalyseNote(analyse, analyse.visualMap() ?: ByteArray(0))
+        }
     }
+
+    /**
+     * Calcule une action de mise en forme sur la sélection `[start, end)`, en
+     * unités de code UTF-16. Une sélection inversée (glissée de droite à
+     * gauche) est remise à l'endroit par le cœur Go.
+     */
+    suspend fun formater(analyse: AnalyseNote, start: Int, end: Int, action: FormatAction): FormatEditDto =
+        callJson { analyse.formater(start, end, action) }
 
     // --- Aperçu -------------------------------------------------------------
 

@@ -658,29 +658,48 @@ func TestParcoursCompletSurServeurFactice(t *testing.T) {
 	}
 }
 
-func TestApplyFormatJSON(t *testing.T) {
+func TestAnalyzeNote(t *testing.T) {
 	app, err := NewApp(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-
-	req, _ := json.Marshal(formatRequest{Text: "été 😀 mot", Start: 7, End: 10, Action: "bold"})
-	raw, err := app.ApplyFormatJSON(string(req))
+	n, err := app.AnalyzeNote("note.md", "été 😀 mot **gras**")
 	if err != nil {
-		t.Fatalf("ApplyFormatJSON: %v", err)
+		t.Fatalf("AnalyzeNote: %v", err)
 	}
 
-	var got formatResult
+	raw, err := n.FormatJSON(7, 10, "bold")
+	if err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+	var got noteEdit
 	decodeJSON(t, raw, &got)
-	if got.Text != "été 😀 **mot**" {
-		t.Errorf("texte = %q", got.Text)
+	if want := (noteEdit{From: 7, To: 10, Text: "**mot**", Start: 9, End: 12}); got != want {
+		t.Errorf("FormatJSON = %+v, attendu %+v", got, want)
 	}
-
-	if _, err := app.ApplyFormatJSON(`{"action":"inexistante"}`); err == nil {
+	if _, err := n.FormatJSON(0, 0, "inexistante"); err == nil {
 		t.Error("une action inconnue devrait produire une erreur")
 	}
-	if _, err := app.ApplyFormatJSON("pas du json"); err == nil {
-		t.Error("un JSON invalide devrait produire une erreur")
+	if actives := n.ActiveFormats(14, 14); actives != "bold" {
+		t.Errorf("ActiveFormats = %q", actives)
+	}
+	// Version, puis nombre d'éléments et de marques, sur quatre octets.
+	if b := n.VisualMap(); len(b) < 12 || b[0] != 1 || b[4] != 2 || b[8] != 2 {
+		t.Errorf("VisualMap : en-tête inattendu %v", b[:min(len(b), 12)])
+	}
+
+	n.Close()
+	if _, err := n.FormatJSON(7, 10, "bold"); err == nil {
+		t.Error("une analyse fermée ne devrait plus rien mettre en forme")
+	}
+	if actives := n.ActiveFormats(14, 14); actives != "" || len(n.VisualMap()) != 12 {
+		t.Error("une analyse fermée devrait être vide")
+	}
+
+	for _, nom := range []string{"note.txt", "doc.docx"} {
+		if _, err := app.AnalyzeNote(nom, "**a**"); err == nil {
+			t.Errorf("%s n'a pas de balises Markdown", nom)
+		}
 	}
 }
 
@@ -1046,27 +1065,5 @@ func TestOutlineNoteJSONSansTitreRendUnTableauVide(t *testing.T) {
 	}
 	if _, err := app.OutlineNoteJSON("doc.docx", "x"); err == nil {
 		t.Error("un document doit être refusé, comme pour RenderNoteJSON")
-	}
-}
-
-// La carte des balises traverse en binaire ; un fichier texte n'en a pas, et un
-// document ne passe pas par une chaîne.
-func TestVisualMap(t *testing.T) {
-	app, err := NewApp(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewApp: %v", err)
-	}
-	for nom, attendu := range map[string]byte{"note.md": 2, "note.txt": 0} {
-		b, err := app.VisualMap(nom, "**a**")
-		if err != nil {
-			t.Fatalf("VisualMap(%s): %v", nom, err)
-		}
-		// Version, puis nombre d'éléments et de marques, sur quatre octets.
-		if len(b) < 12 || b[0] != 1 || b[4] != attendu || b[8] != attendu {
-			t.Errorf("VisualMap(%s) : en-tête inattendu %v", nom, b[:min(len(b), 12)])
-		}
-	}
-	if _, err := app.VisualMap("doc.docx", "x"); err == nil {
-		t.Error("un document devrait être refusé")
 	}
 }

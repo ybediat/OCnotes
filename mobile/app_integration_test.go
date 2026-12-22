@@ -197,11 +197,14 @@ func TestIntegrationFacadeParcoursComplet(t *testing.T) {
 		t.Errorf("TitleOf = %q", got)
 	}
 
-	req, _ := json.Marshal(formatRequest{Text: "mot", Start: 0, End: 3, Action: "bold"})
-	var formatted formatResult
-	raw, err = fresh.ApplyFormatJSON(string(req))
+	analyse, err := fresh.AnalyzeNote(created.Name, "mot")
 	if err != nil {
-		t.Fatalf("ApplyFormatJSON: %v", err)
+		t.Fatalf("AnalyzeNote: %v", err)
+	}
+	var formatted noteEdit
+	raw, err = analyse.FormatJSON(0, 3, "bold")
+	if err != nil {
+		t.Fatalf("FormatJSON: %v", err)
 	}
 	decode(t, raw, &formatted)
 	if formatted.Text != "**mot**" {
