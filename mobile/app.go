@@ -2546,6 +2546,22 @@ func (n *NoteAnalysis) ActiveFormats(start, end int) (out string) {
 	return strings.Join(ids, ",")
 }
 
+// LinkAt rend l'adresse à ouvrir pour le lien que touche la position, ou "".
+// Ce que l'aperçu refuse d'ouvrir ne sort pas non plus d'ici.
+func (n *NoteAnalysis) LinkAt(position int) (out string) {
+	a := n.analyse.Load()
+	if a == nil {
+		return ""
+	}
+	// Appelé à chaque mouvement du curseur, comme ActiveFormats.
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	return a.LienA(position)
+}
+
 // noteEdit est ce que change une mise en forme : [From, To) devient Text, puis
 // la sélection va en [Start, End), comptée dans le nouveau texte.
 type noteEdit struct {

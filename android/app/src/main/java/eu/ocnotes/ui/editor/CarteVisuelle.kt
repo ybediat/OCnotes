@@ -18,6 +18,30 @@ internal enum class GenreHabit(
     CHASSE_FIXE(true),
     BALISE(false), // balise visible, en couleur
     ENTITE(true), // info : empreinte de son code
+    LIEN(false),
+    IMAGE(true), // texte de remplacement
+    MARGE(true), // info : voir [Marge]
+    PUCE(true), // info : imbrication
+    NUMERO(true), // info : empreinte de son texte
+    CASE(true), // case à cocher, l'espace qui la suit comprise
+    TACHE_FAITE(false),
+    FOND_CODE(false), // va jusqu'au saut de ligne compris sur une ligne vide
+    FILET(true),
+}
+
+/**
+ * Retrait d'une ligne de liste ou de citation, tenu dans l'info d'un [Habit].
+ *
+ * [barres] : citations ouvertes, une barre chacune. [niveau] : imbrication de
+ * la liste. [liste] : 0 hors liste, 1 sur la ligne du marqueur, 2 sur les
+ * suivantes, qui s'alignent sur son texte.
+ */
+internal data class Marge(val barres: Int, val niveau: Int, val liste: Int) {
+    val info: Int get() = (barres.coerceAtMost(15) shl 8) or (niveau.coerceIn(0, 15) shl 4) or liste
+
+    companion object {
+        fun de(info: Int) = Marge(info shr 8, (info shr 4) and 15, info and 15)
+    }
 }
 
 /** [genre] appliqué à `[debut, fin)`, sur une seule ligne. */
@@ -44,6 +68,9 @@ internal class CarteVisuelle private constructor(
     private val debutsMarques: IntArray,
     private val finsMarques: IntArray,
     private val elements: IntArray,
+    // Conteneur de chaque balise : genre de l'élément de liste * 16 + son
+    // imbrication, 0 hors liste.
+    private val listes: IntArray,
 ) {
     /** Plus grande fin jusqu'à chaque élément : croissante, donc cherchable. */
     private val finsMax = IntArray(genres.size)
@@ -63,7 +90,7 @@ internal class CarteVisuelle private constructor(
     /** Chaque frappe décale une copie, jamais la carte partagée. */
     fun copie() = CarteVisuelle(
         genres, infos, debuts.copyOf(), fins.copyOf(), debutsContenu.copyOf(), finsContenu.copyOf(),
-        genresMarques, debutsMarques.copyOf(), finsMarques.copyOf(), elements,
+        genresMarques, debutsMarques.copyOf(), finsMarques.copyOf(), elements, listes,
     )
 
     /**
@@ -82,6 +109,7 @@ internal class CarteVisuelle private constructor(
         simple: Boolean = false,
     ): List<Habit> {
         val habits = ArrayList<Habit>()
+        var codeIndente = false
         fun ajouter(genre: GenreHabit, d: Int, f: Int, info: Int = 0) {
             val a = maxOf(d, debut)
             val b = minOf(f, fin)
@@ -97,63 +125,153 @@ internal class CarteVisuelle private constructor(
                 ITALIQUE -> ajouter(GenreHabit.ITALIQUE, debutsContenu[i], finsContenu[i])
                 BARRE -> ajouter(GenreHabit.BARRE, debutsContenu[i], finsContenu[i])
                 CODE -> ajouter(GenreHabit.CODE, debutsContenu[i], finsContenu[i])
-                // Pas encore mis en forme, mais illisibles sans alignement.
-                BLOC_CODE, TABLEAU -> ajouter(GenreHabit.CHASSE_FIXE, debuts[i], fins[i])
+                LIEN, AUTOLIEN -> ajouter(GenreHabit.LIEN, debutsContenu[i], finsContenu[i])
+                IMAGE -> ajouter(GenreHabit.IMAGE, debutsContenu[i], finsContenu[i])
+                BLOC_CODE -> {
+                    codeIndente = infos[i] == 1
+                    ajouter(GenreHabit.CHASSE_FIXE, debut, fin)
+                    // Une ligne vide n'a que son saut de ligne à habiller.
+                    val bout = if (fin > debut) fin else minOf(fin + 1, texte.length)
+                    if (bout > debut) habits += Habit(GenreHabit.FOND_CODE, 0, debut, bout)
+                }
+                // Pas encore mis en forme, mais illisible sans alignement.
+                TABLEAU -> ajouter(GenreHabit.CHASSE_FIXE, debuts[i], fins[i])
             }
         }
 
-        var k = premier(finsMarques, debut + 1)
+        val premiere = premier(finsMarques, debut + 1)
+        var fin1Case = -1 // fin de la case de la ligne, espace comprise
+        var k = premiere
+        while (k < debutsMarques.size && debutsMarques[k] < fin) {
+            if (genresMarques[k] == MARQUE_CASE) {
+                fin1Case = finsMarques[k]
+                if (fin1Case < fin && texte[fin1Case] == ' ') fin1Case++
+                break
+            }
+            k++
+        }
+
+        fun surLaMarque(d: Int, f: Int) = curseurA in d..f || curseurB in d..f
+        var barres = 0
+        var niveau = -1
+        var liste = 0
+        // Jusqu'où la ligne n'est faite que de blancs et de balises cachées.
+        var efface = debut
+        k = premiere
         while (k < debutsMarques.size && debutsMarques[k] < fin) {
             val d = debutsMarques[k]
             val f = finsMarques[k]
             val i = elements[k]
             val genre = genresMarques[k]
+            val enListe = listes[k] > 0
+            if (f <= d) {
+                k++
+                continue
+            }
+            while (efface < d && texte[efface].isWhitespace()) efface++
+            if (enListe && niveau < 0) niveau = listes[k] and 15
+            when (genre) {
+                MARQUE_RETRAIT -> {
+                    if (enListe && liste == 0) liste = 2
+                    // Le retrait dessiné remplace les blancs. La fin exclue :
+                    // au début du texte, le curseur ne les montre pas.
+                    if ((enListe || codeIndente) && !surLaMarque(d, f - 1)) ajouter(GenreHabit.CACHEE, d, f)
+                }
+
+                MARQUE_CITATION -> if (surLaMarque(d, f)) {
+                    ajouter(GenreHabit.BALISE, d, f)
+                } else {
+                    barres++
+                    ajouter(if (simple) GenreHabit.BALISE else GenreHabit.CACHEE, d, f)
+                    if (efface == d) efface = f
+                }
+
+                MARQUE_LISTE -> {
+                    liste = 1
+                    val tache = fin1Case >= 0 && listes[k] shr 4 == TACHE
+                    when {
+                        simple || !enListe || surLaMarque(d, if (tache) fin1Case else f) ->
+                            ajouter(GenreHabit.BALISE, d, f)
+                        tache -> ajouter(GenreHabit.CACHEE, d, f)
+                        listes[k] shr 4 == NUMERO ->
+                            ajouter(GenreHabit.NUMERO, d, f, texte.subSequence(d, minOf(f, fin)).toString().hashCode())
+                        else -> ajouter(GenreHabit.PUCE, d, f, listes[k] and 15)
+                    }
+                }
+
+                MARQUE_CASE -> {
+                    val debutTache = if (k > premiere && genresMarques[k - 1] == MARQUE_LISTE) debutsMarques[k - 1] else d
+                    if (simple || surLaMarque(debutTache, fin1Case)) {
+                        ajouter(GenreHabit.BALISE, d, f)
+                    } else {
+                        ajouter(GenreHabit.CASE, d, fin1Case)
+                    }
+                    if (f - d == 3 && f <= texte.length && !texte[d + 1].isWhitespace()) {
+                        ajouter(GenreHabit.TACHE_FAITE, fin1Case, fin)
+                    }
+                }
+
+                else -> {
+                    val visible = simple || when {
+                        genre == MARQUE_ECHAPPE || genre == MARQUE_ENTITE -> surLaMarque(d, f)
+                        // Balise d'un élément qu'on ne met pas en forme.
+                        i < 0 -> true
+                        genre == MARQUE_FILET -> touche(texte, i, curseurA) || touche(texte, i, curseurB)
+                        // « ## » sans titre : cachée, la ligne semblerait vide.
+                        debutsContenu[i] >= finsContenu[i] -> true
+                        else -> touche(texte, i, curseurA) || touche(texte, i, curseurB)
+                    }
+                    when {
+                        visible -> ajouter(GenreHabit.BALISE, d, f)
+                        // « \* » : seule la barre oblique disparaît.
+                        genre == MARQUE_ECHAPPE -> ajouter(GenreHabit.CACHEE, d, d + 1)
+                        genre == MARQUE_ENTITE ->
+                            ajouter(GenreHabit.ENTITE, d, f, texte.subSequence(d, minOf(f, fin)).toString().hashCode())
+                        genre == MARQUE_FILET -> ajouter(GenreHabit.FILET, d, f)
+                        // La ligne entière disparaît, retraits et « > » compris.
+                        (genre == MARQUE_SOULIGNE || genre == MARQUE_CLOTURE) && efface == d ->
+                            return listOf(Habit(GenreHabit.LIGNE_CACHEE, 0, debut, fin))
+                        else -> ajouter(GenreHabit.CACHEE, d, f)
+                    }
+                }
+            }
             k++
-            if (f <= d || genre == MARQUE_RETRAIT) continue
-            val visible = simple || when {
-                genre == MARQUE_ECHAPPE || genre == MARQUE_ENTITE ->
-                    curseurA in d..f || curseurB in d..f
-                // Balise d'un élément qu'on ne met pas en forme (lien, liste…).
-                i < 0 -> true
-                // « ## » sans titre : cachée, la ligne semblerait vide.
-                debutsContenu[i] >= finsContenu[i] -> true
-                else -> touche(texte, i, curseurA) || touche(texte, i, curseurB)
-            }
-            when {
-                visible -> ajouter(GenreHabit.BALISE, d, f)
-                // « \* » : seule la barre oblique disparaît.
-                genre == MARQUE_ECHAPPE -> ajouter(GenreHabit.CACHEE, d, d + 1)
-                genre == MARQUE_ENTITE ->
-                    ajouter(GenreHabit.ENTITE, d, f, texte.subSequence(d, minOf(f, fin)).toString().hashCode())
-                genre == MARQUE_SOULIGNE && (debut until d).all { texte[it].isWhitespace() } ->
-                    ajouter(GenreHabit.LIGNE_CACHEE, debut, fin)
-                else -> ajouter(GenreHabit.CACHEE, d, f)
-            }
+        }
+        if (barres > 0 || liste > 0) {
+            ajouter(GenreHabit.MARGE, debut, fin, Marge(barres, maxOf(niveau, 0), liste).info)
         }
         return habits
     }
 
     /**
      * Les lignes entières que [curseur] peut changer : la sienne et celles des
-     * éléments qu'il touche.
+     * éléments qu'il touche. D'un bloc de code, ses clôtures seulement : il
+     * peut faire des milliers de lignes.
      */
-    fun plageDuCurseur(texte: CharSequence, curseur: Int): IntRange {
+    fun plagesDuCurseur(texte: CharSequence, curseur: Int): List<IntRange> {
         var debut = debutLigne(texte, curseur)
         var fin = finLigne(texte, curseur)
+        val plages = ArrayList<IntRange>()
         parcourirElements(debut, fin) { i ->
-            if (genres[i] <= DERNIER_BLOC && genres[i] != TITRE) return@parcourirElements
-            if (touche(texte, i, curseur)) {
-                debut = minOf(debut, debutLigne(texte, debuts[i]))
-                fin = maxOf(fin, finLigne(texte, fins[i]))
+            if (genres[i] == TABLEAU || !touche(texte, i, curseur)) return@parcourirElements
+            val debutElement = debutLigne(texte, debuts[i])
+            val finElement = finLigne(texte, fins[i])
+            if (genres[i] == BLOC_CODE) {
+                plages += debutElement..finLigne(texte, debuts[i])
+                plages += debutLigne(texte, fins[i])..finElement
+            } else {
+                debut = minOf(debut, debutElement)
+                fin = maxOf(fin, finElement)
             }
         }
-        return debut..fin
+        plages += debut..fin
+        return plages
     }
 
-    /** Un titre est touché dès que le curseur est sur sa ligne ; le reste, bords compris. */
+    /** Un bloc est touché dès que le curseur est sur ses lignes ; le reste, bords compris. */
     private fun touche(texte: CharSequence, i: Int, curseur: Int): Boolean = when {
         curseur < 0 -> false
-        genres[i] == TITRE -> curseur in debutLigne(texte, debuts[i])..finLigne(texte, fins[i])
+        genres[i] <= DERNIER_BLOC -> curseur in debutLigne(texte, debuts[i])..finLigne(texte, fins[i])
         else -> curseur in debuts[i]..fins[i]
     }
 
@@ -237,7 +355,7 @@ internal class CarteVisuelle private constructor(
     }
 
     companion object {
-        val AUCUNE = IntArray(0).let { CarteVisuelle(it, it, it, it, it, it, it, it, it, it) }
+        val AUCUNE = IntArray(0).let { CarteVisuelle(it, it, it, it, it, it, it, it, it, it, it) }
 
         /** Format de `Carte.Binaire`, comme [Balises]. */
         private const val VERSION = 1
@@ -247,19 +365,31 @@ internal class CarteVisuelle private constructor(
 
         // Genres d'éléments retenus (`GenreElement`, côté Go).
         private const val TITRE = 2
+        private const val PUCE = 3
+        private const val NUMERO = 4
+        private const val TACHE = 5
         private const val BLOC_CODE = 7
         private const val TABLEAU = 8
+        private const val FILET = 10
         private const val DERNIER_BLOC = 11
         private const val GRAS = 12
         private const val ITALIQUE = 13
         private const val BARRE = 14
         private const val CODE = 15
-        private val RETENUS = setOf(TITRE, BLOC_CODE, TABLEAU, GRAS, ITALIQUE, BARRE, CODE)
+        private const val LIEN = 16
+        private const val IMAGE = 17
+        private const val AUTOLIEN = 18
+        private val RETENUS =
+            setOf(TITRE, BLOC_CODE, TABLEAU, FILET, GRAS, ITALIQUE, BARRE, CODE, LIEN, IMAGE, AUTOLIEN)
 
         // Balises traitées à part (`GenreMarque`, côté Go).
         private const val MARQUE_RETRAIT = 2
+        private const val MARQUE_CITATION = 3
+        private const val MARQUE_LISTE = 4
+        private const val MARQUE_CASE = 5
         private const val MARQUE_SOULIGNE = 7
         private const val MARQUE_CLOTURE = 8
+        private const val MARQUE_FILET = 9
         private const val MARQUE_ECHAPPE = 10
         private const val MARQUE_ENTITE = 11
         private const val MARQUE_TABLEAU = 13
@@ -290,20 +420,21 @@ internal class CarteVisuelle private constructor(
             val marques = Array(ENTIERS_PAR_MARQUE) { c ->
                 IntArray(nbMarques) { k -> entiers[origine + ENTIERS_PAR_MARQUE * k + c] }
             }
+            val listes = IntArray(nbMarques)
             for (k in 0 until nbMarques) {
-                val genre = marques[0][k]
                 val element = marques[3][k]
-                // Clôtures et barres de tableau : visibles, tant que leur bloc
-                // n'est pas mis en forme.
-                marques[3][k] = if (element !in 0 until nbElements || genre == MARQUE_CLOTURE || genre == MARQUE_TABLEAU) {
-                    -1
-                } else {
-                    rangs[element]
+                if (element !in 0 until nbElements) {
+                    marques[3][k] = -1
+                    continue
                 }
+                val p = ENTIERS_EN_TETE + ENTIERS_PAR_ELEMENT * element
+                if (entiers[p] in PUCE..TACHE) listes[k] = entiers[p] * 16 + entiers[p + 1].coerceIn(0, 15)
+                // Barres de tableau : visibles, tant qu'il n'est pas dessiné.
+                marques[3][k] = if (marques[0][k] == MARQUE_TABLEAU) -1 else rangs[element]
             }
             return CarteVisuelle(
                 champs[0], champs[1], champs[2], champs[3], champs[4], champs[5],
-                marques[0], marques[1], marques[2], marques[3],
+                marques[0], marques[1], marques[2], marques[3], listes,
             )
         }
     }

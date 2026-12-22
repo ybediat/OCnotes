@@ -24,7 +24,7 @@ internal interface Habillage {
     /** Le curseur ou la sélection a bougé. */
     fun curseurDeplace() = Unit
 
-    fun changerCouleurs(couleurs: CouleursVisuelles)
+    fun changerTheme(theme: ThemeVisuel)
 }
 
 /** Temps accordé à l'habillage d'avance dans une image, sur les 16 ms qu'elle dure. */
@@ -58,7 +58,7 @@ private const val LIMITE_HABILLAGE_LOCAL = 2_048
  */
 internal class HabillageVisuel(
     private val vue: EditText,
-    private var couleurs: CouleursVisuelles,
+    private var theme: ThemeVisuel,
 ) : Habillage {
     private var balises = Balises.AUCUNE
     private var carte = CarteVisuelle.AUCUNE
@@ -120,7 +120,7 @@ internal class HabillageVisuel(
         val texte = texte() ?: return
         val layout = vue.layout ?: return
         if (!texte.filtreActif) {
-            repli = ColorationFenetre(vue, couleurs.balise).also {
+            repli = ColorationFenetre(vue, theme.balise).also {
                 it.recevoir(balises, carte)
                 it.suivre(force = true)
             }
@@ -213,10 +213,10 @@ internal class HabillageVisuel(
         vue.postOnAnimation(passageCurseur)
     }
 
-    override fun changerCouleurs(couleurs: CouleursVisuelles) {
-        if (couleurs == this.couleurs) return
-        this.couleurs = couleurs
-        repli?.let { return it.changerCouleurs(couleurs) }
+    override fun changerTheme(theme: ThemeVisuel) {
+        if (theme == this.theme) return
+        this.theme = theme
+        repli?.let { return it.changerTheme(theme) }
         val texte = texte() ?: return
         val layout = vue.layout ?: return
         if (!calculee) return
@@ -230,7 +230,7 @@ internal class HabillageVisuel(
         val texte = vue.text
         // Le champ n'a pas été préparé pour l'édition visuelle.
         if (texte != null && texte !is TexteVisuel && repli == null && vue.layout != null) {
-            repli = ColorationFenetre(vue, couleurs.balise).also { it.recevoir(balises, carte) }
+            repli = ColorationFenetre(vue, theme.balise).also { it.recevoir(balises, carte) }
         }
         return texte as? TexteVisuel
     }
@@ -329,7 +329,7 @@ internal class HabillageVisuel(
     }
 
     private fun plagesDuCurseur(texte: CharSequence): List<IntRange> =
-        listOf(curseurA, curseurB).distinct().filter { it >= 0 }.map { carte.plageDuCurseur(texte, it) }
+        listOf(curseurA, curseurB).distinct().filter { it >= 0 }.flatMap { carte.plagesDuCurseur(texte, it) }
 
     /** Une modification au bord a pu couper une ligne : la fenêtre en reprend d'entières. */
     private fun recalerFenetre(texte: CharSequence) {
@@ -373,7 +373,9 @@ internal class HabillageVisuel(
         for (style in texte.getSpans(a, b, StyleVisuel::class.java)) {
             val d = texte.getSpanStart(style)
             val f = texte.getSpanEnd(style)
-            if (finLigne(texte, d) >= f) continue
+            // Le fond d'une ligne de code vide couvre son saut de ligne.
+            val tolere = if (style.genre == GenreHabit.FOND_CODE) 1 else 0
+            if (finLigne(texte, d) + tolere >= f) continue
             premier = minOf(premier, debutLigne(texte, d))
             dernier = maxOf(dernier, finLigne(texte, f))
         }
@@ -394,7 +396,7 @@ internal class HabillageVisuel(
     private fun habillerLigne(texte: TexteVisuel, x: Int, y: Int): Boolean {
         val voulus = carte.habits(texte, x, y, curseurA, curseurB, simple = y - x > LIGNE_GEANTE)
         val enPlace = HashMap<Habit, StyleVisuel>()
-        for (style in texte.getSpans(x, y, StyleVisuel::class.java)) {
+        for (style in stylesDe(texte, x, y)) {
             val place = Habit(style.genre, style.info, texte.getSpanStart(style), texte.getSpanEnd(style))
             enPlace.put(place, style)?.let(texte::removeSpan)
         }
@@ -405,7 +407,7 @@ internal class HabillageVisuel(
                 caractereDe(texte.substring(voulu.debut, voulu.fin)) == null
             val habit = if (inconnue) Habit(GenreHabit.BALISE, 0, voulu.debut, voulu.fin) else voulu
             if (enPlace.remove(habit) != null) continue
-            texte.setSpan(styleDe(habit, texte, couleurs), habit.debut, habit.fin, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            texte.setSpan(styleDe(habit, texte, theme), habit.debut, habit.fin, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             change = change || habit.genre.metrique
         }
         for ((habit, style) in enPlace) {
@@ -415,12 +417,21 @@ internal class HabillageVisuel(
         return change
     }
 
+    /**
+     * Nos styles des lignes entières `[a, b]`, saut de ligne final compris : le
+     * fond d'une ligne de code vide ne tient que sur lui. Celui de la ligne
+     * d'avant finit en `a` sans en être.
+     */
+    private fun stylesDe(texte: TexteVisuel, a: Int, b: Int): List<StyleVisuel> =
+        texte.getSpans(a, minOf(b + 1, texte.length), StyleVisuel::class.java)
+            .filterNot { texte.getSpanEnd(it) == a && texte.getSpanStart(it) < a }
+
     /** Retire tous nos styles de `[a, b]`. */
     private fun deshabiller(texte: TexteVisuel, a: Int, b: Int) {
         var change = false
         var premier = b
         var dernier = a
-        for (style in texte.getSpans(a, b, StyleVisuel::class.java)) {
+        for (style in stylesDe(texte, a, b)) {
             if (style.genre.metrique) {
                 change = true
                 premier = minOf(premier, texte.getSpanStart(style))

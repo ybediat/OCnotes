@@ -25,6 +25,11 @@ class AnalyseNote internal constructor(
             .filterTo(mutableSetOf()) { it.isNotEmpty() }
     }
 
+    /** L'adresse du lien que touche [position], s'il peut s'ouvrir ; vide sinon. */
+    suspend fun lienA(position: Int): String = withContext(Dispatchers.Default) {
+        analyse.linkAt(position.toLong())
+    }
+
     internal fun formater(debut: Int, fin: Int, action: FormatAction): String =
         analyse.formatJSON(debut.toLong(), fin.toLong(), action.id)
 

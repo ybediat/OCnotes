@@ -12,8 +12,10 @@ import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.inspector.WindowInspector
 import android.view.inputmethod.BaseInputConnection
@@ -476,9 +478,14 @@ fun EditeurNatif(
     val couleurCode = androidx.compose.material3.MaterialTheme.colorScheme.tertiary
         .copy(alpha = COLORATION_ALPHA)
         .toArgb()
-    val couleursVisuelles = CouleursVisuelles(
+    val themeVisuel = ThemeVisuel(
         balise = couleurCode,
         fondCode = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant.toArgb(),
+        lien = androidx.compose.material3.MaterialTheme.colorScheme.primary.toArgb(),
+        discret = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.toArgb(),
+        filet = androidx.compose.material3.MaterialTheme.colorScheme.outlineVariant.toArgb(),
+        fond = couleurFond,
+        densite = LocalDensity.current.density,
     )
     val densite = LocalDensity.current
     val paddingHorizontal = with(densite) { 20.dp.roundToPx() }
@@ -501,6 +508,13 @@ fun EditeurNatif(
                 factory = { context ->
                     val debutInitialisation = System.nanoTime()
                     creerChamp(context).apply {
+                        // Compose impose déjà la taille. Sans ces paramètres, le
+                        // champ passe pour « à la taille du texte » et demande
+                        // une nouvelle mise en page de l'écran à chaque frappe.
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         contentDescription = description
                         // Visible sur une note vide seulement : sans elle, un
                         // champ vide ne se distingue pas d'un écran inerte.
@@ -530,6 +544,10 @@ fun EditeurNatif(
                             // plus hautes que la chasse fixe.
                             textSize = 16f
                             setLineSpacing(0f, 1.2f)
+                            // Un mot seul après une balise cachée ferait compter
+                            // la hauteur d'une autre police : la ligne grandirait
+                            // de 20 % en cachant sa balise.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isFallbackLineSpacing = false
                             setEditableFactory(
                                 object : Editable.Factory() {
                                     override fun newEditable(source: CharSequence): Editable = TexteVisuel(source)
@@ -574,7 +592,10 @@ fun EditeurNatif(
 
                             if (colorationCode) {
                                 session.coloration = if (policeVisuelle != null) {
-                                    HabillageVisuel(this@apply, couleursVisuelles)
+                                    (this@apply as? ChampEditeur)?.surCase = { position ->
+                                        session.cocherCase(session.revisionCourante(), position)
+                                    }
+                                    HabillageVisuel(this@apply, themeVisuel)
                                 } else {
                                     ColorationFenetre(this@apply, couleurCode, onColoration)
                                 }
@@ -688,7 +709,7 @@ fun EditeurNatif(
                     champ.setBackgroundColor(couleurFond)
                     champ.highlightColor = couleurSelection
                     champ.teinterCurseur(couleurCurseur)
-                    session.coloration?.changerCouleurs(couleursVisuelles)
+                    session.coloration?.changerTheme(themeVisuel)
                 },
                 onRelease = { champ ->
                     champ.setOnScrollChangeListener(null)
@@ -774,6 +795,9 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
 
     /** Prévenu à chaque changement de sélection, curseur seul compris. */
     var surSelection: ((debut: Int, fin: Int) -> Unit)? = null
+
+    /** Toucher d'une case à cocher dessinée ; `position` est celle de son « [ ». */
+    var surCase: ((position: Int) -> Unit)? = null
 
     /**
      * Hauteur, en bas du champ, où le texte est rogné pendant le défilement.
@@ -987,6 +1011,9 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
     // poser d'origine, et la sélection se fait comme avant, avec ce retard.
 
     private var poserRetenu: MotionEvent? = null
+
+    /** Position de la case que le poser retenu touche, ou -1. */
+    private var caseRetenue = -1
     private val mouvementsRetenus = ArrayList<MotionEvent>()
     private val delaiDoubleToucher = ViewConfiguration.getDoubleTapTimeout().toLong()
     private val ecartDoubleToucher = ViewConfiguration.get(context).scaledDoubleTapSlop
@@ -1005,12 +1032,40 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
     @SuppressLint("ClickableViewAccessibility") // Le clic reste celui de TextView.
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (poserRetenu != null) return retenir(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Retenu comme pour un double toucher : le doigt peut encore
+            // défiler, ou s'attarder pour sélectionner.
+            caseRetenue = caseSous(event.x, event.y)
+            if (caseRetenue >= 0) {
+                poserRetenu = MotionEvent.obtain(event)
+                postDelayed(deciderSelection, ViewConfiguration.getLongPressTimeout().toLong())
+                return true
+            }
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN && seraitDoubleToucher(event)) {
             poserRetenu = MotionEvent.obtain(event)
             postDelayed(deciderSelection, DELAI_INTENTION_MS)
             return true
         }
         return traiter(event)
+    }
+
+    /**
+     * Position du « [ » de la case dessinée sous ce point, ou -1. Toute la
+     * marge à sa gauche compte : la case seule est petite pour un doigt.
+     */
+    private fun caseSous(x: Float, y: Float): Int {
+        if (surCase == null) return -1
+        val mise = layout ?: return -1
+        val hauteur = y - totalPaddingTop + scrollY
+        if (hauteur < 0 || hauteur >= mise.height) return -1
+        val ligne = mise.getLineForVertical(hauteur.toInt())
+        val case = text.getSpans(mise.getLineStart(ligne), mise.getLineEnd(ligne), StyleVisuel::class.java)
+            .firstOrNull { it.genre == GenreHabit.CASE } ?: return -1
+        val fin = text.getSpanEnd(case)
+        // Tâche vide en fin de note : `fin` est encore sur cette ligne.
+        if (mise.getLineForOffset(fin) != ligne) return -1
+        return if (x - totalPaddingLeft <= mise.getPrimaryHorizontal(fin)) text.getSpanStart(case) else -1
     }
 
     /** Même règle qu'`EditorTouchState`, un peu plus large : retenir à tort ne coûte qu'un délai. */
@@ -1027,14 +1082,33 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
                 mouvementsRetenus += MotionEvent.obtain(event)
                 val file = abs(event.y - poser.y) >
                     SEUIL_DEFILEMENT_DP * resources.displayMetrics.density
-                if (file) libererPoser(defilement = true)
+                // Sorti de la case, le doigt ne la coche plus.
+                val quitte = caseRetenue >= 0 && hypot(event.x - poser.x, event.y - poser.y) > zoneToucher
+                if (file || quitte) libererPoser(defilement = true)
                 return true
             }
             else -> {
+                if (caseRetenue >= 0 && event.actionMasked == MotionEvent.ACTION_UP) {
+                    val case = caseRetenue
+                    oublierPoser()
+                    playSoundEffect(SoundEffectConstants.CLICK)
+                    surCase?.invoke(case)
+                    return true
+                }
                 libererPoser(defilement = false)
                 return traiter(event)
             }
         }
+    }
+
+    /** Abandonne le geste retenu : la case l'a pris pour elle. */
+    private fun oublierPoser() {
+        removeCallbacks(deciderSelection)
+        caseRetenue = -1
+        poserRetenu?.recycle()
+        poserRetenu = null
+        mouvementsRetenus.forEach(MotionEvent::recycle)
+        mouvementsRetenus.clear()
     }
 
     /**
@@ -1045,6 +1119,7 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
     private fun libererPoser(defilement: Boolean) {
         val poser = poserRetenu ?: return
         poserRetenu = null
+        caseRetenue = -1
         removeCallbacks(deciderSelection)
         val transmis = if (defilement) {
             poser.redate(maxOf(poser.eventTime, dernierLever + delaiDoubleToucher + 1))

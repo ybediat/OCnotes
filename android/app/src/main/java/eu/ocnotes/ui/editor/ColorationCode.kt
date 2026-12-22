@@ -184,9 +184,9 @@ internal class ColorationFenetre(
         fin = nouvelle.second.coerceIn(debut, editable.length)
     }
 
-    override fun changerCouleurs(couleurs: CouleursVisuelles) {
-        if (couleurs.balise == couleur) return
-        couleur = couleurs.balise
+    override fun changerTheme(theme: ThemeVisuel) {
+        if (theme.balise == couleur) return
+        couleur = theme.balise
         suivre(force = true)
     }
 

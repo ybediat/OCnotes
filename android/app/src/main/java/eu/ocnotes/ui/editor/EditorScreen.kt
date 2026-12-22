@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -687,6 +688,13 @@ private fun ZoneSaisie(
     val actives = remember { mutableStateOf(emptySet<String>()) }
     val selection = remember(sessionNative) { MutableStateFlow(restauration?.selection ?: SelectionEditeurNatif(0, 0)) }
 
+    // Lien sous le curseur, en édition visuelle : son adresse y est cachée, et
+    // un toucher pose le curseur au lieu de l'ouvrir.
+    val editionVisuelle = etat.policeVisuelle != null
+    val lien = remember(sessionNative) { mutableStateOf("") }
+    var lienAConfirmer by remember(sessionNative) { mutableStateOf<String?>(null) }
+    lienAConfirmer?.let { ConfirmationLien(it, onFermer = { lienAConfirmer = null }) }
+
     // Un `.txt` n'est pas interprété : ni balises, ni boutons.
     if (!etat.texteBrut) {
         // L'analyse de la note suit la frappe, hors du thread principal. La
@@ -709,12 +717,16 @@ private fun ZoneSaisie(
         }
         // Les boutons se recalculent quand le curseur bouge ou qu'une analyse
         // arrive ; entre une frappe et son analyse, ils restent tels quels.
-        LaunchedEffect(viewModel, sessionNative) {
+        LaunchedEffect(viewModel, sessionNative, editionVisuelle) {
             combine(selection, viewModel.analyse) { ou, analyse -> ou to analyse }
                 .collectLatest { (ou, analyse) ->
                     if (analyse != null && analyse.revision == sessionNative.revisionCourante()) {
                         val calculees = analyse.note.actives(ou.debut, ou.fin)
-                        if (analyse === viewModel.analyse.value) actives.value = calculees
+                        val touche = if (editionVisuelle && ou.debut == ou.fin) analyse.note.lienA(ou.debut) else ""
+                        if (analyse === viewModel.analyse.value) {
+                            actives.value = calculees
+                            lien.value = touche
+                        }
                     }
                 }
         }
@@ -757,6 +769,17 @@ private fun ZoneSaisie(
                 onSelection = { debut, fin -> selection.value = SelectionEditeurNatif(debut, fin) },
                 modifier = Modifier.fillMaxSize(),
             )
+
+            if (lien.value.isNotEmpty() && !etat.apercu) {
+                ElevatedAssistChip(
+                    onClick = { lienAConfirmer = lien.value },
+                    label = { Text(stringResource(R.string.editeur_ouvrir_lien)) },
+                    // Écarté du bord, où se trouve la bande de défilement.
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 32.dp, bottom = 8.dp),
+                )
+            }
 
             // Le champ natif fige le thread principal le temps de sa mise
             // en page ; l'overlay reste opaque par-dessus jusqu'au premier

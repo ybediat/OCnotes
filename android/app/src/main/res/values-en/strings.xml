@@ -454,7 +454,7 @@
 
     <string name="reglages_edition_titre">Editing</string>
     <string name="reglages_edition_visuelle_titre">Visual editing (experimental)</string>
-    <string name="reglages_edition_visuelle_explication">Shows headings, bold, italic, strikethrough and code formatted as you write. Markdown markers reappear under the cursor. Applies to the next note you open.</string>
+    <string name="reglages_edition_visuelle_explication">Shows headings, bold, lists, checkboxes, links, quotes and code formatted as you write. Markdown markers reappear under the cursor. Applies to the next note you open.</string>
     <string name="reglages_garder_ecran_lecture_titre">Keep the screen on while reading</string>
     <string name="reglages_garder_ecran_lecture_explication">Prevents the screen from turning off while viewing a note in preview.</string>
     <string name="reglages_garder_ecran_edition_titre">Keep the screen on while editing</string>
@@ -573,6 +573,7 @@
     <string name="editeur_illisible_detail">Its contents could not be read. Nothing was changed: reopen it once the connection is back.</string>
     <string name="editeur_illisible_detail_local">Its contents could not be read. Nothing was changed, but no other copy exists on this device to recover it.</string>
     <string name="editeur_defilement_rapide">Fast document scroll</string>
+    <string name="editeur_ouvrir_lien">Open link</string>
     <string name="editeur_ouverture_longue">Opening a large note…</string>
 
     <!-- ================================================================
