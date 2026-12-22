@@ -10,7 +10,6 @@ import (
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
 )
 
 // Kind énumère les blocs qu'un aperçu sait afficher.
@@ -111,6 +110,9 @@ type Block struct {
 // l'aperçu n'afficherait pas ce que ses propres boutons produisent.
 var parser = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
+// analyser lit une source Markdown, pour l'aperçu comme pour la carte.
+func analyser(src []byte) ast.Node { return parser.Parser().Parse(text.NewReader(src)) }
+
 // Render analyse du Markdown et en renvoie les blocs d'affichage.
 //
 // Le HTML brut est ignoré plutôt que transmis : l'aperçu n'a pas de moteur
@@ -121,7 +123,7 @@ func Render(source string) []Block {
 	}
 	src := []byte(source)
 	r := &renderer{src: src, pos: positions{src: src}}
-	r.walk(parser.Parser().Parse(text.NewReader(src)), blockCtx{})
+	r.walk(analyser(src), blockCtx{})
 	return decouperGrosBlocs(r.out)
 }
 
@@ -528,10 +530,11 @@ func (b *inlineBuilder) node(n ast.Node, src []byte) {
 		// l'éditeur web d'OpenCloud écrit pour une espace insécable) et `\*`
 		// ne sont décodés que par son rendu HTML, que nous n'utilisons pas.
 		val := v.Segment.Value(src)
-		if !b.brut {
-			val = util.ResolveEntityNames(util.UnescapePunctuations(val))
+		if b.brut {
+			b.write(string(val))
+		} else {
+			b.write(decoderTexte(val))
 		}
-		b.write(string(val))
 		// Un retour simple devient un vrai retour à la ligne, plutôt qu'une
 		// espace comme le veut CommonMark. Dans un carnet de notes, deux
 		// lignes tapées l'une sous l'autre sont deux lignes voulues ; les

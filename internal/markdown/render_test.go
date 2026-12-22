@@ -403,3 +403,19 @@ func TestRenderDecodeEntitesEtEchappements(t *testing.T) {
 		t.Errorf("Text = %q, attendu %q", b.Text, want)
 	}
 }
+
+// Une entité échappée reste du texte, une entité numérique s'affiche.
+func TestRenderEntites(t *testing.T) {
+	for source, attendu := range map[string]string{
+		"a&nbsp;b":      "a\u00a0b",
+		"&#233;&#xE9;":  "éé",
+		"\\&nbsp;":      "&nbsp;",
+		"\\*x\\*":       "*x*",
+		"&inconnue; &":  "&inconnue; &",
+		"&#99999999; x": "&#99999999; x",
+	} {
+		if b := Render(source); len(b) != 1 || b[0].Text != attendu {
+			t.Errorf("%q : %+v, attendu %q", source, b, attendu)
+		}
+	}
+}
