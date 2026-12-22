@@ -729,10 +729,11 @@ internal fun ConfirmationLien(url: String, onFermer: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val echec = stringResource(R.string.apercu_lien_echec)
-    val hote = remember(url) { Uri.parse(url).host }
+    val adresse = remember(url) { adresseAOuvrir(url) }
+    val hote = remember(adresse) { Uri.parse(adresse).host }
     // Borné : une destination de milliers de caractères sans espace est
     // justement ce qui fait tomber le moteur de mise en page.
-    val affichee = if (url.length > MAX_URL_AFFICHEE) url.take(MAX_URL_AFFICHEE) + "…" else url
+    val affichee = if (adresse.length > MAX_URL_AFFICHEE) adresse.take(MAX_URL_AFFICHEE) + "…" else adresse
 
     AlertDialog(
         onDismissRequest = onFermer,
@@ -762,7 +763,7 @@ internal fun ConfirmationLien(url: String, onFermer: () -> Unit) {
                     // Aucune application ne gère ce schéma : Compose lève au
                     // lieu d'ignorer, et l'aperçu ne doit pas tomber pour ça.
                     try {
-                        uriHandler.openUri(url)
+                        uriHandler.openUri(adresse)
                     } catch (_: RuntimeException) {
                         Toast.makeText(context, echec, Toast.LENGTH_SHORT).show()
                     }
