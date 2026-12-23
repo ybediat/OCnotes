@@ -27,6 +27,7 @@ internal enum class GenreHabit(
     TACHE_FAITE(false),
     FOND_CODE(false), // va jusqu'au saut de ligne compris sur une ligne vide
     FILET(true),
+    RANGEE(true), // ligne de tableau dessinée ; info : empreinte de sa [Rangee]
 }
 
 /**
@@ -72,8 +73,23 @@ internal class CarteVisuelle private constructor(
     // imbrication, 0 hors liste.
     private val listes: IntArray,
 ) {
-    /** Plus grande fin jusqu'à chaque élément : croissante, donc cherchable. */
+    /**
+     * Plus grande fin jusqu'à chaque élément : croissante, donc cherchable.
+     * Sans les tableaux : depuis l'une de ses lignes, la recherche passerait
+     * par toutes les cellules qui précèdent.
+     */
     private val finsMax = IntArray(genres.size)
+
+    private val tableaux = genres.indices.filter { genres[it] == TABLEAU }.toIntArray()
+
+    /** Grilles déjà calculées, par tableau ; une modification du tableau l'oublie. */
+    private val grilles = HashMap<Int, Grille>()
+
+    /** Au-delà, un tableau reste en source : ses colonnes seraient illisibles. */
+    var colonnesMax = Int.MAX_VALUE
+
+    /** Tableau à laisser en source, curseur sorti ([garderOuvert]) ; -1 sinon. */
+    private var tenu = -1
 
     init {
         calculerFinsMax()
@@ -82,7 +98,7 @@ internal class CarteVisuelle private constructor(
     private fun calculerFinsMax() {
         var max = 0
         for (i in fins.indices) {
-            if (fins[i] > max) max = fins[i]
+            if (fins[i] > max && genres[i] != TABLEAU) max = fins[i]
             finsMax[i] = max
         }
     }
@@ -107,6 +123,30 @@ internal class CarteVisuelle private constructor(
         curseurA: Int,
         curseurB: Int,
         simple: Boolean = false,
+    ): List<Habit> {
+        val t = tableauDe(debut, fin)
+        if (t >= 0 && !simple && enGrille(texte, t, curseurA, curseurB)) {
+            if (estSeparation(texte, t, debut, fin)) return listOf(Habit(GenreHabit.LIGNE_CACHEE, 0, debut, fin))
+            dessinee(texte, t, debut, fin)?.let { return it.first }
+        }
+        return ligne(texte, debut, fin, curseurA, curseurB, simple, t)
+    }
+
+    /** La ligne de tableau que montre l'habit [GenreHabit.RANGEE] de `[debut, fin)`. */
+    fun rangee(texte: CharSequence, debut: Int, fin: Int): Rangee? {
+        val t = tableauDe(debut, fin)
+        return if (t < 0) null else dessinee(texte, t, debut, fin)?.second
+    }
+
+    /** [habits] d'une ligne en source. [t] : le tableau dont elle fait partie, ou -1. */
+    private fun ligne(
+        texte: CharSequence,
+        debut: Int,
+        fin: Int,
+        curseurA: Int,
+        curseurB: Int,
+        simple: Boolean,
+        t: Int,
     ): List<Habit> {
         val habits = ArrayList<Habit>()
         var codeIndente = false
@@ -134,10 +174,10 @@ internal class CarteVisuelle private constructor(
                     val bout = if (fin > debut) fin else minOf(fin + 1, texte.length)
                     if (bout > debut) habits += Habit(GenreHabit.FOND_CODE, 0, debut, bout)
                 }
-                // Pas encore mis en forme, mais illisible sans alignement.
-                TABLEAU -> ajouter(GenreHabit.CHASSE_FIXE, debuts[i], fins[i])
             }
         }
+        // En source, un tableau est illisible sans alignement.
+        if (t >= 0) ajouter(GenreHabit.CHASSE_FIXE, debuts[t], fins[t])
 
         val premiere = premier(finsMarques, debut + 1)
         var fin1Case = -1 // fin de la case de la ligne, espace comprise
@@ -212,7 +252,9 @@ internal class CarteVisuelle private constructor(
                 }
 
                 else -> {
-                    val visible = simple || when {
+                    // Un tableau en source s'y montre tout entier : ses colonnes
+                    // sont souvent alignées à la main, balises comprises.
+                    val visible = simple || (t >= 0 && d >= debuts[t]) || when {
                         genre == MARQUE_ECHAPPE || genre == MARQUE_ENTITE -> surLaMarque(d, f)
                         // Balise d'un élément qu'on ne met pas en forme.
                         i < 0 -> true
@@ -243,9 +285,161 @@ internal class CarteVisuelle private constructor(
         return habits
     }
 
+    // --- Tableaux -----------------------------------------------------------
+
+    /** Le tableau dont la ligne `[debut, fin]` fait partie, ou -1. */
+    private fun tableauDe(debut: Int, fin: Int): Int =
+        tableaux.firstOrNull { debuts[it] <= fin && fins[it] >= debut } ?: -1
+
+    private fun enGrille(texte: CharSequence, t: Int, curseurA: Int, curseurB: Int) =
+        t != tenu && infos[t] in 1..colonnesMax && !touche(texte, t, curseurA) && !touche(texte, t, curseurB)
+
+    /** Lignes du tableau que touche [curseur], ou `null`. */
+    fun tableauDuCurseur(texte: CharSequence, curseur: Int): IntRange? =
+        tableaux.firstOrNull { it == tenu || touche(texte, it, curseur) }
+            ?.let { debutLigne(texte, debuts[it])..finLigne(texte, fins[it]) }
+
+    /**
+     * Garde en source un des tableaux [ouverts] tant que [curseur] est sur la
+     * ligne juste dessous : on y tape sans doute sa rangée suivante, et il
+     * clignoterait à chaque Entrée.
+     */
+    fun garderOuvert(texte: CharSequence, curseur: Int, ouverts: List<IntRange>) {
+        tenu = -1
+        if (curseur < 0 || ouverts.isEmpty()) return
+        val avant = debutLigne(texte, curseur) - 1
+        if (avant < 0) return
+        val t = tableauDe(debutLigne(texte, avant), avant)
+        if (t >= 0 && ouverts.any { it.first == debutLigne(texte, debuts[t]) }) tenu = t
+    }
+
+    /** « |---|---| », la deuxième ligne du tableau. */
+    private fun estSeparation(texte: CharSequence, t: Int, debut: Int, fin: Int): Boolean {
+        if (fin <= debut || finLigne(texte, debuts[t]) + 1 != debut) return false
+        var i = fin
+        while (i > debut && texte[i - 1] in "|:- \t") i--
+        // Devant, seulement les « > » d'une citation.
+        while (i > debut && texte[i - 1] in "> \t") i--
+        return i == debut
+    }
+
+    /** Les habits d'une ligne de tableau dessinée, et sa rangée ; `null` si elle doit rester en source. */
+    private fun dessinee(texte: CharSequence, t: Int, debut: Int, fin: Int): Pair<List<Habit>, Rangee>? {
+        val tous = ligne(texte, debut, fin, -1, -1, simple = false, t = -1)
+        var premiere = fin
+        var k = premier(finsMarques, debut + 1)
+        while (k < debutsMarques.size && debutsMarques[k] < fin) {
+            if (genresMarques[k] == MARQUE_TABLEAU) {
+                premiere = minOf(premiere, debutsMarques[k])
+                // Des cellules en trop, que l'analyse écarte : ne rien cacher.
+                for (i in debutsMarques[k] until minOf(finsMarques[k], fin)) {
+                    if (texte[i] != '|' && !texte[i].isWhitespace()) return null
+                }
+            }
+            k++
+        }
+        parcourirElements(debut, fin) { i ->
+            if (genres[i] == CELLULE) premiere = minOf(premiere, maxOf(debuts[i], debut))
+        }
+        if (premiere >= fin) return null
+        // Retraits et « > » se montrent comme ailleurs ; la rangée prend la suite.
+        val devant = tous.filter { it.genre == GenreHabit.MARGE || it.fin <= premiere }
+        val origine = devant.maxOfOrNull { if (it.genre == GenreHabit.MARGE) debut else it.fin } ?: debut
+        // Autre chose que des blancs entre les deux : la carte a vieilli.
+        for (i in origine until premiere) if (!texte[i].isWhitespace()) return null
+        val entete = debuts[t] <= fin && debuts[t] >= debut
+        val rangee = Rangee(
+            grille = grilles.getOrPut(t) { grille(texte, t) },
+            cellules = cellules(texte, debut, fin, origine, infos[t], entete, tous),
+            entete = entete,
+            marge = devant.firstOrNull { it.genre == GenreHabit.MARGE }?.let { Marge.de(it.info) },
+        )
+        return devant + Habit(GenreHabit.RANGEE, rangee.hashCode(), origine, fin) to rangee
+    }
+
+    /** Les cellules de la ligne `[debut, fin)`, qui portent chacune leur part de [habits]. */
+    private fun cellules(
+        texte: CharSequence,
+        debut: Int,
+        fin: Int,
+        origine: Int,
+        colonnes: Int,
+        entete: Boolean,
+        habits: List<Habit>,
+    ): List<Cellule> {
+        val cellules = ArrayList<Cellule>()
+        parcourirElements(debut, fin) { i ->
+            val d = debuts[i]
+            val f = fins[i]
+            val colonne = infos[i] shr 2
+            if (genres[i] != CELLULE || d < origine || f > fin || f <= d || colonne >= colonnes) return@parcourirElements
+            cellules += Cellule(
+                texte = texte.subSequence(d, f).toString(),
+                habits = habits
+                    .filter { it.debut >= d && it.fin <= f && it.genre != GenreHabit.MARGE }
+                    .map { it.copy(debut = it.debut - d, fin = it.fin - d) },
+                colonne = colonne,
+                alignement = infos[i] and 3,
+                entete = entete,
+                decalage = d - origine,
+            )
+        }
+        return cellules
+    }
+
+    /** Choisit les cellules qui fixeront la largeur des colonnes du tableau [t]. */
+    private fun grille(texte: CharSequence, t: Int): Grille {
+        val colonnes = infos[t]
+        val finEntete = finLigne(texte, debuts[t])
+        // Par colonne : l'en-tête, le plus long texte, le plus long mot.
+        val choisies = Array(3) { IntArray(colonnes) { -1 } }
+        val longueurs = Array(3) { IntArray(colonnes) }
+        var k = premier(finsMarques, debuts[t] + 1)
+        var vues = 0
+        var i = t + 1
+        while (i < debuts.size && debuts[i] < fins[t] && vues < CELLULES_LUES) {
+            val colonne = infos[i] shr 2
+            if (genres[i] == CELLULE && colonne < colonnes && fins[i] <= texte.length) {
+                vues++
+                var cachees = 0
+                while (k < debutsMarques.size && debutsMarques[k] < fins[i]) {
+                    if (debutsMarques[k] >= debuts[i] && elements[k] >= 0) cachees += finsMarques[k] - debutsMarques[k]
+                    k++
+                }
+                fun proposer(critere: Int, longueur: Int) {
+                    if (longueur <= longueurs[critere][colonne]) return
+                    longueurs[critere][colonne] = longueur
+                    choisies[critere][colonne] = i
+                }
+                if (debuts[i] <= finEntete) proposer(0, 1)
+                proposer(1, fins[i] - debuts[i] - cachees)
+                // Avec des balises, le mot de la source n'est pas celui qu'on lit.
+                if (cachees == 0) {
+                    var mot = 0
+                    var long = 0
+                    for (p in debuts[i] until fins[i]) {
+                        mot = if (texte[p].isWhitespace()) 0 else mot + 1
+                        long = maxOf(long, mot)
+                    }
+                    proposer(2, long)
+                }
+            }
+            i++
+        }
+        val temoins = choisies.flatMap { it.asList() }.filter { it >= 0 }.distinct().sorted().mapNotNull { c ->
+            val a = debutLigne(texte, debuts[c])
+            val b = finLigne(texte, debuts[c])
+            cellules(texte, a, b, a, colonnes, b == finEntete, ligne(texte, a, b, -1, -1, simple = false, t = -1))
+                .firstOrNull { it.decalage == debuts[c] - a }
+                // Sa place ne compte pas ici : elle ferait croire à un changement.
+                ?.copy(decalage = 0)
+        }
+        return Grille(colonnes, temoins)
+    }
+
     /**
      * Les lignes entières que [curseur] peut changer : la sienne et celles des
-     * éléments qu'il touche. D'un bloc de code, ses clôtures seulement : il
+     * éléments qu'il touche, sauf les tableaux ([tableauDuCurseur]). D'un bloc de code, ses clôtures seulement : il
      * peut faire des milliers de lignes.
      */
     fun plagesDuCurseur(texte: CharSequence, curseur: Int): List<IntRange> {
@@ -253,7 +447,7 @@ internal class CarteVisuelle private constructor(
         var fin = finLigne(texte, curseur)
         val plages = ArrayList<IntRange>()
         parcourirElements(debut, fin) { i ->
-            if (genres[i] == TABLEAU || !touche(texte, i, curseur)) return@parcourirElements
+            if (genres[i] == TABLEAU || genres[i] == CELLULE || !touche(texte, i, curseur)) return@parcourirElements
             val debutElement = debutLigne(texte, debuts[i])
             val finElement = finLigne(texte, fins[i])
             if (genres[i] == BLOC_CODE) {
@@ -320,6 +514,9 @@ internal class CarteVisuelle private constructor(
             else -> p
         }
 
+        for (t in tableaux) {
+            if (debuts[t] <= finAvant && fins[t] >= depart) grilles.remove(t)
+        }
         for (i in debuts.indices) {
             if (fins[i] < depart) continue
             val titre = genres[i] == TITRE
@@ -370,6 +567,7 @@ internal class CarteVisuelle private constructor(
         private const val TACHE = 5
         private const val BLOC_CODE = 7
         private const val TABLEAU = 8
+        private const val CELLULE = 9
         private const val FILET = 10
         private const val DERNIER_BLOC = 11
         private const val GRAS = 12
@@ -380,7 +578,10 @@ internal class CarteVisuelle private constructor(
         private const val IMAGE = 17
         private const val AUTOLIEN = 18
         private val RETENUS =
-            setOf(TITRE, BLOC_CODE, TABLEAU, FILET, GRAS, ITALIQUE, BARRE, CODE, LIEN, IMAGE, AUTOLIEN)
+            setOf(TITRE, BLOC_CODE, TABLEAU, CELLULE, FILET, GRAS, ITALIQUE, BARRE, CODE, LIEN, IMAGE, AUTOLIEN)
+
+        /** Cellules lues pour choisir la largeur des colonnes. */
+        private const val CELLULES_LUES = 1_000
 
         // Balises traitées à part (`GenreMarque`, côté Go).
         private const val MARQUE_RETRAIT = 2
@@ -429,8 +630,8 @@ internal class CarteVisuelle private constructor(
                 }
                 val p = ENTIERS_EN_TETE + ENTIERS_PAR_ELEMENT * element
                 if (entiers[p] in PUCE..TACHE) listes[k] = entiers[p] * 16 + entiers[p + 1].coerceIn(0, 15)
-                // Barres de tableau : visibles, tant qu'il n'est pas dessiné.
-                marques[3][k] = if (marques[0][k] == MARQUE_TABLEAU) -1 else rangs[element]
+                // Barres de tableau et texte brut des cellules : rien à cacher.
+                marques[3][k] = if (entiers[p] == TABLEAU || entiers[p] == CELLULE) -1 else rangs[element]
             }
             return CarteVisuelle(
                 champs[0], champs[1], champs[2], champs[3], champs[4], champs[5],

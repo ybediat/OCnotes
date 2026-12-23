@@ -1185,6 +1185,28 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
         return if (x - totalPaddingLeft <= mise.getPrimaryHorizontal(fin)) text.getSpanStart(case) else -1
     }
 
+    /**
+     * Dans un tableau dessiné, le caractère touché de la cellule touchée :
+     * `TextView` ne connaît que les deux bouts de la rangée. Il passe par ici
+     * pour poser le curseur comme pour sélectionner.
+     */
+    override fun getOffsetForPosition(x: Float, y: Float): Int {
+        val defaut = super.getOffsetForPosition(x, y)
+        val mise = layout ?: return defaut
+        val hauteur = y - totalPaddingTop + scrollY
+        if (hauteur < 0 || hauteur >= mise.height) return defaut
+        val ligne = mise.getLineForVertical(hauteur.toInt())
+        val rangee = text.getSpans(mise.getLineStart(ligne), mise.getLineEnd(ligne), StyleRangee::class.java)
+            .firstOrNull() ?: return defaut
+        val debut = text.getSpanStart(rangee)
+        if (mise.getLineForOffset(debut) != ligne) return defaut
+        return debut + rangee.positionSous(
+            x - totalPaddingLeft - mise.getPrimaryHorizontal(debut),
+            hauteur - mise.getLineTop(ligne),
+            text.getSpanEnd(rangee) - debut,
+        )
+    }
+
     /** Même règle qu'`EditorTouchState`, un peu plus large : retenir à tort ne coûte qu'un délai. */
     private fun seraitDoubleToucher(poser: MotionEvent): Boolean =
         resteDansLaZone &&

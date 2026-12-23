@@ -437,7 +437,7 @@
 
     <string name="reglages_edition_titre">Édition</string>
     <string name="reglages_edition_visuelle_titre">Édition visuelle (expérimental)</string>
-    <string name="reglages_edition_visuelle_explication">Affiche les titres, le gras, les listes, les cases à cocher, les liens, les citations et le code mis en forme pendant l\'écriture. Les balises Markdown réapparaissent sous le curseur. S\'applique à la prochaine note ouverte.</string>
+    <string name="reglages_edition_visuelle_explication">Affiche les titres, le gras, les listes, les cases à cocher, les liens, les citations, les tableaux et le code mis en forme pendant l\'écriture. Les balises Markdown réapparaissent sous le curseur. S\'applique à la prochaine note ouverte.</string>
     <string name="reglages_garder_ecran_lecture_titre">Garder l\'écran allumé en lecture</string>
     <string name="reglages_garder_ecran_lecture_explication">Empêche l\'écran de s\'éteindre lors de la consultation d\'une note en aperçu.</string>
     <string name="reglages_garder_ecran_edition_titre">Garder l\'écran allumé en édition</string>

@@ -26,8 +26,8 @@ const (
 	ElementTache                   // Info : idem
 	ElementCitation                // Info : imbrication de citation, 0 au premier niveau
 	ElementBlocCode                // Info : 0 clôturé, 1 indenté
-	ElementTableau
-	ElementCellule
+	ElementTableau                 // Info : nombre de colonnes
+	ElementCellule                 // Info : colonne * 4 + alignement (0 aucun, 1 gauche, 2 droite, 3 centre)
 	ElementFilet
 	ElementHTML
 	ElementGras
@@ -500,17 +500,20 @@ func (c *cartographe) tableau(n *east.Table, ctx contexte) int {
 		}
 		c.prefixe(p, ctx)
 		if i < 0 {
-			i = c.ajouter(ElementTableau, 0, p)
+			i = c.ajouter(ElementTableau, len(n.Alignments), p)
 			c.elements[i].DebutContenu = p
 		}
 		var prises []tranche
+		colonne := -1
 		for cel := r.FirstChild(); cel != nil; cel = cel.NextSibling() {
+			colonne++
 			l := cel.Lines()
 			if l == nil || l.Len() == 0 || l.At(0).Stop <= l.At(0).Start {
 				continue
 			}
 			s := l.At(0)
-			k := c.ajouter(ElementCellule, 0, s.Start)
+			// La colonne : une cellule vide ne donne pas d'élément.
+			k := c.ajouter(ElementCellule, colonne*4+alignement(n, colonne), s.Start)
 			c.feuille(cel, k, ctx)
 			prises = append(prises, tranche{s.Start, s.Stop})
 		}
@@ -527,6 +530,22 @@ func (c *cartographe) tableau(n *east.Table, ctx contexte) int {
 		c.elements[i].Fin, c.elements[i].FinContenu = fin, fin
 	}
 	return fin
+}
+
+// alignement rend le code de l'alignement d'une colonne (voir ElementCellule).
+func alignement(n *east.Table, colonne int) int {
+	if colonne >= len(n.Alignments) {
+		return 0
+	}
+	switch n.Alignments[colonne] {
+	case east.AlignLeft:
+		return 1
+	case east.AlignRight:
+		return 2
+	case east.AlignCenter:
+		return 3
+	}
+	return 0
 }
 
 // marquerSansBords marque [debut, fin) privé de ses blancs de bord.

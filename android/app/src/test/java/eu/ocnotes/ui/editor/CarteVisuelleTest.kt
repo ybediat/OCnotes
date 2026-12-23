@@ -202,4 +202,102 @@ class CarteVisuelleTest {
             carte(listOf(listOf(12, 0, 3, 10, 5, 8)), emptyList(), version = 2).ligne(texteGras),
         )
     }
+
+    // --- Tableaux -----------------------------------------------------------
+
+    private val texteTableau = "a | b\n:-|-:\n**c** |\n\nfin"
+
+    /**
+     * Deux colonnes, à gauche et à droite ; la deuxième rangée n'a qu'une
+     * cellule. [place] : où il commence dans la note.
+     */
+    private fun tableau(place: Int = 0) = carte(
+        elements = listOf(
+            listOf(8, 2, 0, 19, 0, 19),
+            listOf(9, 1, 0, 1, 0, 1),
+            listOf(9, 6, 4, 5, 4, 5),
+            listOf(9, 1, 12, 17, 12, 17),
+            listOf(12, 0, 12, 17, 14, 15),
+            listOf(1, 0, 21, 24, 21, 24),
+        ).map { it.take(2) + it.drop(2).map { p -> p + place } },
+        marques = listOf(
+            listOf(13, 2, 3, 0), listOf(13, 6, 11, 0),
+            listOf(1, 12, 14, 4), listOf(1, 15, 17, 4), listOf(13, 18, 19, 0),
+        ).map { listOf(it[0], it[1] + place, it[2] + place, it[3]) },
+    )
+
+    @Test
+    fun chaqueLigneDUnTableauDevientUneRangee() {
+        assertEquals(listOf("RANGEE 0-5"), tableau().ligne(texteTableau))
+        assertEquals(listOf("LIGNE_CACHEE 6-11"), tableau().ligne(texteTableau, 6))
+        assertEquals(listOf("RANGEE 12-19"), tableau().ligne(texteTableau, 12))
+        assertEquals(emptyList<String>(), tableau().ligne(texteTableau, 21))
+    }
+
+    @Test
+    fun uneCelluleGardeSesBalisesCachees() {
+        val rangee = tableau().rangee(texteTableau, 12, 19)!!
+        val cellule = rangee.cellules.single()
+        assertEquals("**c**", cellule.texte)
+        assertEquals(0, cellule.colonne)
+        assertEquals(1, cellule.alignement)
+        assertEquals(
+            listOf(Habit(GenreHabit.GRAS, 0, 2, 3), Habit(GenreHabit.CACHEE, 0, 0, 2), Habit(GenreHabit.CACHEE, 0, 3, 5)),
+            cellule.habits,
+        )
+        // Un toucher dans la colonne vide tombe derrière la barre.
+        assertEquals(7, rangee.positionVide(1, 7))
+        val entete = tableau().rangee(texteTableau, 0, 5)!!
+        assertEquals(listOf(true, true), entete.cellules.map { it.entete })
+        assertEquals(2, entete.cellules[1].alignement)
+        assertEquals(rangee.grille, entete.grille)
+    }
+
+    @Test
+    fun leCurseurOuvreToutLeTableau() {
+        val source = listOf("GRAS 14-15", "CHASSE_FIXE 12-19", "BALISE 12-14", "BALISE 15-17", "BALISE 18-19")
+        for (curseur in listOf(0, 8, 19)) {
+            assertEquals(source, tableau().ligne(texteTableau, 12, curseur))
+            assertEquals(0..19, tableau().tableauDuCurseur(texteTableau, curseur))
+        }
+        assertEquals(listOf("RANGEE 12-19"), tableau().ligne(texteTableau, 12, curseur = 20))
+        assertEquals(null, tableau().tableauDuCurseur(texteTableau, 20))
+    }
+
+    @Test
+    fun unTableauOuvertLeResteSurLaLigneDuDessous() {
+        val carte = tableau()
+        carte.garderOuvert(texteTableau, 20, listOf(0..19))
+        assertEquals("CHASSE_FIXE 0-5", carte.ligne(texteTableau, 0, curseur = 20)[0])
+        // Fermé, il ne s'ouvre pas pour autant ; plus loin, il se referme.
+        carte.garderOuvert(texteTableau, 20, emptyList())
+        assertEquals(listOf("RANGEE 0-5"), carte.ligne(texteTableau, 0, curseur = 20))
+        carte.garderOuvert(texteTableau, 22, listOf(0..19))
+        assertEquals(listOf("RANGEE 0-5"), carte.ligne(texteTableau, 0, curseur = 22))
+    }
+
+    @Test
+    fun unTableauTropLargeResteEnSource() {
+        val carte = tableau()
+        carte.colonnesMax = 1
+        assertEquals(listOf("CHASSE_FIXE 6-11", "BALISE 6-11"), carte.ligne(texteTableau, 6))
+    }
+
+    @Test
+    fun laRangeeNeDependPasDeSaPlaceDansLaNote() {
+        val avant = tableau().habits(texteTableau, 12, 19, -1, -1).single().info
+        val decale = tableau(place = 2).habits("x\n$texteTableau", 14, 21, -1, -1).single()
+        assertEquals(Habit(GenreHabit.RANGEE, avant, 14, 21), decale)
+    }
+
+    @Test
+    fun lesColonnesSePartagentLaLargeur() {
+        fun repartir(naturelles: List<Int>, minimales: List<Int>, disponible: Int) =
+            repartirColonnes(naturelles.toIntArray(), minimales.toIntArray(), disponible).toList()
+        assertEquals(listOf(10, 20), repartir(listOf(10, 20), listOf(5, 5), 100))
+        // La petite a tout ce qu'il lui faut, la longue prend le reste.
+        assertEquals(listOf(20, 80), repartir(listOf(20, 500), listOf(10, 30), 100))
+        // Même les mots ne tiennent pas : la plus large cède.
+        assertEquals(listOf(20, 40, 40), repartir(listOf(20, 90, 90), listOf(20, 80, 60), 100))
+    }
 }
