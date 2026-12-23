@@ -24,6 +24,9 @@ internal interface Habillage {
     /** Le curseur ou la sélection a bougé. */
     fun curseurDeplace() = Unit
 
+    /** Du texte vient d'être ajouté à la fin, que les balises connaissaient déjà. */
+    fun suiteAjoutee()
+
     fun changerTheme(theme: ThemeVisuel)
 }
 
@@ -201,6 +204,16 @@ internal class HabillageVisuel(
             d..borne(plage.last, depart + apres).coerceIn(d, editable.length)
         }
         curseurDeplace()
+    }
+
+    override fun suiteAjoutee() {
+        repli?.let { return it.suiteAjoutee() }
+        longueurConnue = vue.length()
+        val texte = texte() ?: return
+        // La dernière ligne a gagné un saut de ligne, qui porte le fond d'une
+        // ligne de code vide.
+        if (calculee) habiller(texte, debutLigne(texte, fin), fin)
+        suivre()
     }
 
     /**

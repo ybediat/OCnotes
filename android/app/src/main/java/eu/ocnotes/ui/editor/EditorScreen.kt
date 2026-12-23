@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +84,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 
 /**
  * Éditeur plein écran.
@@ -695,22 +697,30 @@ private fun ZoneSaisie(
     var lienAConfirmer by remember(sessionNative) { mutableStateOf<String?>(null) }
     lienAConfirmer?.let { ConfirmationLien(it, onFermer = { lienAConfirmer = null }) }
 
+    // Le texte se voit dès son premier dessin ; `natifPret` attend la note
+    // entière, qu'une grosse note finit de charger ensuite.
+    val natifVisible = remember(sessionNative) { mutableStateOf(false) }
+
     // Un `.txt` n'est pas interprété : ni balises, ni boutons.
     if (!etat.texteBrut) {
         // L'analyse de la note suit la frappe, hors du thread principal. La
         // première part avant même que le champ ne se dessine, pour que la
         // couleur arrive avec le texte.
-        LaunchedEffect(viewModel, sessionNative, natifPret) {
-            if (!natifPret) {
-                viewModel.analyser(restauration?.texte ?: etat.document, restauration?.revision ?: 0)
-                return@LaunchedEffect
-            }
+        // Un seul effet pour les deux temps : `natifPret` en clé annulerait
+        // l'analyse d'ouverture au premier dessin, pour la refaire aussitôt.
+        val pret = rememberUpdatedState(natifPret)
+        LaunchedEffect(viewModel, sessionNative) {
+            val premiere = viewModel.analyser(restauration?.texte ?: etat.document, restauration?.revision ?: 0)
+            // Le début d'une grosse note s'habille sans attendre la suite.
+            snapshotFlow { natifVisible.value }.first { it }
+            val coloree = premiere?.takeIf { sessionNative.colorer(it.revision, it.balises, it.visuelle) }
+            snapshotFlow { pret.value }.first { it }
             viewModel.revisionNative.collectLatest { revision ->
                 if (viewModel.analyse.value?.revision != revision) {
                     delay(if (etat.document.length < GROSSE_NOTE) DELAI_ANALYSE_MS else DELAI_ANALYSE_GROSSE_NOTE_MS)
                 }
                 val instantane = sessionNative.instantane() ?: return@collectLatest
-                viewModel.analyser(instantane.texte, instantane.revision)?.let {
+                viewModel.analyser(instantane.texte, instantane.revision)?.takeIf { it !== coloree }?.let {
                     sessionNative.colorer(it.revision, it.balises, it.visuelle)
                 }
             }
@@ -765,6 +775,7 @@ private fun ZoneSaisie(
                 ),
                 onMutation = viewModel::signalerMutationNative,
                 onAvantDetachement = onDetachementNatif,
+                onVisible = { natifVisible.value = true },
                 onPret = onPretNatif,
                 onSelection = { debut, fin -> selection.value = SelectionEditeurNatif(debut, fin) },
                 modifier = Modifier.fillMaxSize(),
@@ -784,7 +795,7 @@ private fun ZoneSaisie(
             // Le champ natif fige le thread principal le temps de sa mise
             // en page ; l'overlay reste opaque par-dessus jusqu'au premier
             // dessin, pour ne pas laisser voir un champ vide ni un gel nu.
-            if (!natifPret) {
+            if (!natifVisible.value) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

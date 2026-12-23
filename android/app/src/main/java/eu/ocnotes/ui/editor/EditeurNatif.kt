@@ -106,11 +106,17 @@ class SessionEditeurNatif {
     @MainThread
     fun revisionCourante(): Long = revision
 
-    /** Colore les balises, si elles ont été calculées sur le texte affiché. */
+    /** Colore les balises, si elles ont été calculées sur le texte affiché. Faux sinon. */
     @MainThread
-    internal fun colorer(revisionAttendue: Long, balises: Balises, visuelle: CarteVisuelle = CarteVisuelle.AUCUNE) {
-        if (!revisionNativeToujoursCourante(revisionAttendue, revision)) return
-        coloration?.recevoir(balises, visuelle)
+    internal fun colorer(
+        revisionAttendue: Long,
+        balises: Balises,
+        visuelle: CarteVisuelle = CarteVisuelle.AUCUNE,
+    ): Boolean {
+        if (!revisionNativeToujoursCourante(revisionAttendue, revision)) return false
+        val coloration = coloration ?: return false
+        coloration.recevoir(balises, visuelle)
+        return true
     }
 
     @MainThread
@@ -431,7 +437,9 @@ class SessionEditeurNatif {
  *
  * Le texte n'est posé qu'à la frame suivante : le champ vide se dessine
  * aussitôt, l'écran a le temps de peindre son indicateur d'attente, puis
- * [onPret] est appelé au premier dessin réel du champ pour lever cet overlay.
+ * [onVisible] est appelé au premier dessin réel du champ pour lever cet overlay,
+ * et [onPret] quand la note entière est dans le champ, prête à être modifiée :
+ * en même temps, sauf pour une grosse note ([ChargementParMorceaux]).
  */
 @Composable
 @SuppressLint("WrongConstant") // LineBreaker exige API 29 ; Layout garde la compatibilité API 26.
@@ -453,6 +461,8 @@ fun EditeurNatif(
     onInitialise: (EditText, Long) -> Unit = { _, _ -> },
     onMutation: (Long) -> Unit = {},
     onAvantDetachement: (InstantaneEditeurNatif) -> Unit = {},
+    /** Premier dessin du texte : au moins le début de la note est lisible. */
+    onVisible: () -> Unit = {},
     onPret: () -> Unit = {},
     colorationCode: Boolean = false,
     onColoration: (spans: Int, ms: Double) -> Unit = { _, _ -> },
@@ -497,6 +507,7 @@ fun EditeurNatif(
     // quand la note est rechargée, le champ qui part doit s'adresser au
     // chargement dont il vient, pas à celui qui le remplace.
     val detachement = remember(session) { onAvantDetachement }
+    val visibleCourant = rememberUpdatedState(onVisible)
     val pretCourant = rememberUpdatedState(onPret)
     val selectionCourante = rememberUpdatedState(onSelection)
     var defilement by remember(session) { mutableStateOf(EtatDefilementNatif()) }
@@ -584,11 +595,112 @@ fun EditeurNatif(
                         post {
                             if (!isAttachedToWindow) return@post
 
-                            setText(texteInitial, TextView.BufferType.EDITABLE)
-                            setSelection(
-                                selectionInitiale.debut.coerceIn(0, length()),
-                                selectionInitiale.fin.coerceIn(0, length()),
-                            )
+                            val attacher = {
+                                session.attacher(this@apply, revisionInitiale)
+                                addTextChangedListener(
+                                    object : TextWatcher {
+                                        /** Position d'un saut de ligne tapé seul, à examiner après coup ; -1 sinon. */
+                                        private var sautDeLigne = -1
+
+                                        /** Vrai pendant la suite de liste, qui modifie elle-même le texte. */
+                                        private var enSuite = false
+
+                                        override fun beforeTextChanged(
+                                            s: CharSequence?,
+                                            start: Int,
+                                            count: Int,
+                                            after: Int,
+                                        ) = Unit
+
+                                        override fun onTextChanged(
+                                            s: CharSequence?,
+                                            start: Int,
+                                            before: Int,
+                                            count: Int,
+                                        ) {
+                                            // Un `Editable` ne se modifie pas pendant ce rappel :
+                                            // le saut de ligne est seulement noté, et traité
+                                            // dans `afterTextChanged`.
+                                            sautDeLigne = if (
+                                                suiteListes && !enSuite &&
+                                                before == 0 && count == 1 && s?.get(start) == '\n'
+                                            ) {
+                                                start
+                                            } else {
+                                                -1
+                                            }
+                                            // Les balises connues restent en face de leur texte.
+                                            val suivi = session.coloration ?: return
+                                            (s as? Editable)?.let { suivi.apresModification(it, start, before, count) }
+                                        }
+
+                                        override fun afterTextChanged(s: Editable?) {
+                                            session.signalerModification(this@apply)?.let {
+                                                mutationCourante.value(it)
+                                            }
+                                            val position = sautDeLigne
+                                            sautDeLigne = -1
+                                            if (position >= 0 && s != null) poursuivreListe(s, position)
+                                        }
+
+                                        /**
+                                         * Entrée en fin d'élément de liste : un seul `replace`,
+                                         * qui garde la pile d'annulation et le clavier.
+                                         *
+                                         * Rien pendant une composition du clavier — le saut de
+                                         * ligne ferait partie d'un mot en cours —, ni quand le
+                                         * curseur n'est pas juste après lui : ce n'est alors
+                                         * pas une frappe, mais un collage ou un remplacement.
+                                         */
+                                        private fun poursuivreListe(s: Editable, position: Int) {
+                                            if (BaseInputConnection.getComposingSpanStart(s) >= 0) return
+                                            if (selectionStart != position + 1 || selectionEnd != position + 1) return
+                                            val suite = suiteDeListe(s, position) ?: return
+                                            enSuite = true
+                                            try {
+                                                val r = suite.remplacement
+                                                s.replace(r.debut, r.fin, r.texte)
+                                                setSelection(suite.curseur)
+                                            } finally {
+                                                enSuite = false
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+
+                            // Une note qu'on rouvre à l'endroit où on l'avait
+                            // laissée se charge d'un bloc : cet endroit peut
+                            // être loin du début.
+                            val parMorceaux = texteInitial.length > ChargementParMorceaux.SEUIL &&
+                                selectionInitiale.debut == 0 && selectionInitiale.fin == 0 &&
+                                defilementInitialY == 0 && !demanderFocus
+                            if (parMorceaux) {
+                                ChargementParMorceaux(
+                                    vue = this,
+                                    texte = texteInitial,
+                                    sansSuivi = { ajout ->
+                                        (this as? ChampEditeur)?.sansSuiviCurseur(ajout) ?: ajout()
+                                    },
+                                    surAjout = {
+                                        session.coloration?.suiteAjoutee()
+                                        defilement = etatDefilementNatif()
+                                    },
+                                    surFin = {
+                                        attacher()
+                                        onInitialise(this, debutInitialisation)
+                                        pretCourant.value()
+                                        (this as? ChampEditeur)?.reprendreToucher()
+                                            ?.let { session.demanderFocusEtClavier() }
+                                    },
+                                ).commencer()
+                            } else {
+                                setText(texteInitial, TextView.BufferType.EDITABLE)
+                                setSelection(
+                                    selectionInitiale.debut.coerceIn(0, length()),
+                                    selectionInitiale.fin.coerceIn(0, length()),
+                                )
+                            }
 
                             if (colorationCode) {
                                 session.coloration = if (policeVisuelle != null) {
@@ -601,86 +713,18 @@ fun EditeurNatif(
                                 }
                             }
 
-                            session.attacher(this@apply, revisionInitiale)
-                            addTextChangedListener(
-                                object : TextWatcher {
-                                    /** Position d'un saut de ligne tapé seul, à examiner après coup ; -1 sinon. */
-                                    private var sautDeLigne = -1
-
-                                    /** Vrai pendant la suite de liste, qui modifie elle-même le texte. */
-                                    private var enSuite = false
-
-                                    override fun beforeTextChanged(
-                                        s: CharSequence?,
-                                        start: Int,
-                                        count: Int,
-                                        after: Int,
-                                    ) = Unit
-
-                                    override fun onTextChanged(
-                                        s: CharSequence?,
-                                        start: Int,
-                                        before: Int,
-                                        count: Int,
-                                    ) {
-                                        // Un `Editable` ne se modifie pas pendant ce rappel :
-                                        // le saut de ligne est seulement noté, et traité
-                                        // dans `afterTextChanged`.
-                                        sautDeLigne = if (
-                                            suiteListes && !enSuite &&
-                                            before == 0 && count == 1 && s?.get(start) == '\n'
-                                        ) {
-                                            start
-                                        } else {
-                                            -1
-                                        }
-                                        // Les balises connues restent en face de leur texte.
-                                        val suivi = session.coloration ?: return
-                                        (s as? Editable)?.let { suivi.apresModification(it, start, before, count) }
-                                    }
-
-                                    override fun afterTextChanged(s: Editable?) {
-                                        session.signalerModification(this@apply)?.let {
-                                            mutationCourante.value(it)
-                                        }
-                                        val position = sautDeLigne
-                                        sautDeLigne = -1
-                                        if (position >= 0 && s != null) poursuivreListe(s, position)
-                                    }
-
-                                    /**
-                                     * Entrée en fin d'élément de liste : un seul `replace`,
-                                     * qui garde la pile d'annulation et le clavier.
-                                     *
-                                     * Rien pendant une composition du clavier — le saut de
-                                     * ligne ferait partie d'un mot en cours —, ni quand le
-                                     * curseur n'est pas juste après lui : ce n'est alors
-                                     * pas une frappe, mais un collage ou un remplacement.
-                                     */
-                                    private fun poursuivreListe(s: Editable, position: Int) {
-                                        if (BaseInputConnection.getComposingSpanStart(s) >= 0) return
-                                        if (selectionStart != position + 1 || selectionEnd != position + 1) return
-                                        val suite = suiteDeListe(s, position) ?: return
-                                        enSuite = true
-                                        try {
-                                            val r = suite.remplacement
-                                            s.replace(r.debut, r.fin, r.texte)
-                                            setSelection(suite.curseur)
-                                        } finally {
-                                            enSuite = false
-                                        }
-                                    }
-                                },
-                            )
+                            if (!parMorceaux) attacher()
                             setOnScrollChangeListener { _, _, _, _, _ ->
                                 defilement = etatDefilementNatif()
                                 session.coloration?.suivre()
                             }
-                            onInitialise(this@apply, debutInitialisation)
-                            post {
-                                scrollTo(defilementInitialX, defilementInitialY)
-                                defilement = etatDefilementNatif()
-                                if (demanderFocus) session.demanderFocusEtClavier()
+                            if (!parMorceaux) {
+                                onInitialise(this@apply, debutInitialisation)
+                                post {
+                                    scrollTo(defilementInitialX, defilementInitialY)
+                                    defilement = etatDefilementNatif()
+                                    if (demanderFocus) session.demanderFocusEtClavier()
+                                }
                             }
                             this@apply.viewTreeObserver.addOnPreDrawListener(
                                 object : ViewTreeObserver.OnPreDrawListener {
@@ -690,7 +734,8 @@ fun EditeurNatif(
                                         // La mise en page existe enfin : on sait ce
                                         // qui est à l'écran.
                                         session.coloration?.suivre(force = true)
-                                        pretCourant.value()
+                                        visibleCourant.value()
+                                        if (!parMorceaux) pretCourant.value()
                                         return true
                                     }
                                 },
@@ -1027,6 +1072,17 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
     private var yDernierPoser = 0f
     private var resteDansLaZone = false
 
+    /** Où l'on a touché le texte pendant que la note se charge encore, ou -1. */
+    private var toucherEnAttente = -1
+
+    /** Pose le curseur où l'on a touché pendant le chargement ; `null` si on ne l'a pas fait. */
+    fun reprendreToucher(): Int? {
+        val position = toucherEnAttente.takeIf { it in 0..length() } ?: return null
+        toucherEnAttente = -1
+        setSelection(position)
+        return position
+    }
+
     private val deciderSelection = Runnable { libererPoser(defilement = false) }
 
     @SuppressLint("ClickableViewAccessibility") // Le clic reste celui de TextView.
@@ -1171,7 +1227,10 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
                 }
                 suivreDoigtSelection(event)
             }
-            MotionEvent.ACTION_UP -> dernierLever = event.eventTime
+            MotionEvent.ACTION_UP -> {
+                dernierLever = event.eventTime
+                toucherEnAttente = if (!isFocusable && resteDansLaZone) getOffsetForPosition(event.x, event.y) else -1
+            }
         }
         val traite = super.onTouchEvent(event)
         // Le geste sélectionne dès que, doigt posé, la sélection change et

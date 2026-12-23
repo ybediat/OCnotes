@@ -670,23 +670,25 @@ class EditorViewModel(
         if (perimee()) return@withLock null
         _analyse.value?.let { if (it.revision == revision) return@withLock it }
 
-        val note = try {
-            repository.analyserNote(nom, texte)
+        val sansVisuel = _uiState.value.policeVisuelle == null
+        // D'une traite hors du thread principal : à l'ouverture, la mise en
+        // page le bloque longtemps, et chaque retour y attendrait son tour.
+        // Le décodage d'une grosse note prendrait aussi une part d'image.
+        val nouvelle = try {
+            withContext(NonCancellable + Dispatchers.Default) {
+                val note = repository.analyserNote(nom, texte)
+                val visuelle = if (sansVisuel) CarteVisuelle.AUCUNE else CarteVisuelle.lire(note.carte)
+                AnalyseCourante(revision, note, Balises.lire(note.carte), visuelle)
+            }
         } catch (e: OCnotesException) {
             Log.w(TAG, "analyse impossible", e) // i18n-ok : trace de diagnostic
             return@withLock null
         }
-        val visuelle = if (_uiState.value.policeVisuelle == null) {
-            CarteVisuelle.AUCUNE
-        } else {
-            // Le décodage d'une grosse note prendrait une part d'image.
-            withContext(NonCancellable + Dispatchers.Default) { CarteVisuelle.lire(note.carte) }
-        }
         if (perimee()) {
-            note.fermer()
+            nouvelle.note.fermer()
             return@withLock null
         }
-        AnalyseCourante(revision, note, Balises.lire(note.carte), visuelle).also(::remplacerAnalyse)
+        nouvelle.also(::remplacerAnalyse)
     }
 
     private fun remplacerAnalyse(nouvelle: AnalyseCourante?) {
