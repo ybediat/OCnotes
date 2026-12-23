@@ -98,6 +98,17 @@ class SessionEditeurNatif {
      */
     private var enChargement: InstantaneEditeurNatif? = null
 
+    /** Titre choisi dans le plan pendant ce chargement, ou -1. */
+    private var sautEnAttente = -1
+
+    /** Le chargement est fini : va au titre choisi entre-temps. Vrai s'il y en avait un. */
+    @MainThread
+    internal fun reprendreSaut(): Boolean {
+        val position = sautEnAttente
+        sautEnAttente = -1
+        return position >= 0 && sauterVers(revision, position)
+    }
+
     @MainThread
     internal fun chargerParMorceaux(texte: String, revisionInitiale: Long) {
         revision = revisionInitiale
@@ -248,7 +259,8 @@ class SessionEditeurNatif {
      */
     @MainThread
     fun repereVisible(): Int? {
-        val vue = champ ?: return null
+        // Une grosse note se charge encore : on en lit le début.
+        val vue = champ ?: return enChargement?.let { finLigne(it.texte, 0) }
         val mise = vue.layout ?: return vue.selectionStart.coerceAtLeast(0)
         val haut = vue.scrollY
         val bas = haut + vue.etatDefilementNatif().hauteurVisible
@@ -279,8 +291,14 @@ class SessionEditeurNatif {
      */
     @MainThread
     fun sauterVers(revisionAttendue: Long, position: Int): Boolean {
-        val vue = champ ?: return false
         if (!revisionNativeToujoursCourante(revisionAttendue, revision)) return false
+        val vue = champ
+        if (vue == null) {
+            // Le titre n'est peut-être pas encore dans le champ.
+            if (enChargement == null) return false
+            sautEnAttente = position
+            return true
+        }
         val cible = position.coerceIn(0, vue.length())
         vue.setSelection(cible)
         // Pas encore de mise en page : le suivi du curseur l'amènera à l'écran.
@@ -709,7 +727,8 @@ fun EditeurNatif(
                                         attacher()
                                         onInitialise(this, debutInitialisation)
                                         pretCourant.value()
-                                        if ((this as? ChampEditeur)?.reprendreToucher() == true) {
+                                        val touche = (this as? ChampEditeur)?.reprendreToucher() == true
+                                        if (!session.reprendreSaut() && touche) {
                                             session.demanderFocusEtClavier()
                                         }
                                     },
