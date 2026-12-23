@@ -21,11 +21,15 @@ internal class ChargementParMorceaux(
     private val texte: String,
     /** Exécute un ajout sans que le champ se recadre sur son curseur. */
     private val sansSuivi: (() -> Unit) -> Unit,
+    /** Vrai pendant que l'on défile : le chargement laisse alors la place. */
+    private val enGeste: () -> Boolean,
     private val surAjout: () -> Unit,
     private val surFin: () -> Unit,
 ) {
     private var pose = 0
-    private var taille = PREMIER_MORCEAU
+
+    /** Caractères mis en page par milliseconde, d'après le dernier morceau. */
+    private var vitesse = VITESSE_INITIALE
 
     fun commencer() {
         vue.isFocusable = false
@@ -39,11 +43,12 @@ internal class ChargementParMorceaux(
         // de ce texte partiel ne peut être enregistré.
         if (!vue.isAttachedToWindow) return
         if (pose < texte.length) {
-            val fin = finDeMorceau(texte, pose, taille)
+            val cible = if (enGeste()) CIBLE_GESTE_MS else CIBLE_REPOS_MS
+            val fin = finDeMorceau(texte, pose, tailleDeMorceau(vitesse, cible))
             val t0 = System.nanoTime()
             sansSuivi { ajouter(pose, fin) }
             val ms = (System.nanoTime() - t0) / 1_000_000.0
-            taille = tailleSuivante(fin - pose, ms)
+            vitesse = (fin - pose) / ms.coerceAtLeast(1.0)
             pose = fin
             surAjout()
         }
@@ -76,8 +81,18 @@ internal class ChargementParMorceaux(
         private const val TAILLE_MIN = 2_000
         private const val TAILLE_MAX = 60_000
 
-        /** Temps de mise en page visé par image : au-delà, défiler accroche trop. */
-        private const val CIBLE_MS = 24.0
+        /** Prudente : le deuxième morceau suivra la vraie vitesse du téléphone. */
+        private const val VITESSE_INITIALE = 100.0
+
+        /**
+         * Temps de mise en page visé par image. Chaque image coûte aussi son
+         * dessin : de petits morceaux gardent le défilement souple, mais
+         * doublent presque l'attente avant de pouvoir écrire. On ne les prend
+         * donc petits que sous le doigt ; au repos, seul le tout début d'un
+         * geste peut attendre un dixième de seconde.
+         */
+        const val CIBLE_GESTE_MS = 24.0
+        const val CIBLE_REPOS_MS = 100.0
 
         /**
          * Fin d'un morceau d'environ [taille] caractères : juste avant un saut
@@ -93,8 +108,8 @@ internal class ChargementParMorceaux(
             return if (apres < 0) texte.length else apres
         }
 
-        /** Taille du morceau suivant, d'après le temps [ms] du dernier. */
-        fun tailleSuivante(taille: Int, ms: Double): Int =
-            (taille * CIBLE_MS / ms.coerceAtLeast(1.0)).toInt().coerceIn(TAILLE_MIN, TAILLE_MAX)
+        /** Caractères à poser pour y passer [cible] millisecondes, à [vitesse] par milliseconde. */
+        fun tailleDeMorceau(vitesse: Double, cible: Double): Int =
+            (vitesse * cible).toInt().coerceIn(TAILLE_MIN, TAILLE_MAX)
     }
 }

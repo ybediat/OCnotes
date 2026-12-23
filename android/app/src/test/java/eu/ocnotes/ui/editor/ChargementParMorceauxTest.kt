@@ -34,9 +34,9 @@ class ChargementParMorceauxTest {
 
     @Test
     fun laTailleSuitLaVitesseDuTelephone() {
-        assertEquals(16_000, ChargementParMorceaux.tailleSuivante(8_000, 12.0))
-        assertEquals(4_000, ChargementParMorceaux.tailleSuivante(8_000, 48.0))
-        assertEquals(2_000, ChargementParMorceaux.tailleSuivante(8_000, 5_000.0))
-        assertEquals(60_000, ChargementParMorceaux.tailleSuivante(8_000, 0.0))
+        assertEquals(10_000, ChargementParMorceaux.tailleDeMorceau(100.0, 100.0))
+        assertEquals(2_400, ChargementParMorceaux.tailleDeMorceau(100.0, 24.0))
+        assertEquals(2_000, ChargementParMorceaux.tailleDeMorceau(1.0, 24.0))
+        assertEquals(60_000, ChargementParMorceaux.tailleDeMorceau(8_000.0, 100.0))
     }
 }

@@ -61,6 +61,9 @@ private const val DELAI_RECHERCHE_POIGNEES_MS = 250L
 private const val TAG_EDITEUR = "OCnotes.Editeur"
 private const val ESSAIS_RECHERCHE_POIGNEES = 8
 
+/** Un geste de défilement compte encore ce temps après son dernier mouvement. */
+private const val REPOS_APRES_GESTE_MS = 250L
+
 /** Sélection exprimée dans les offsets UTF-16 natifs d'Android et de Compose. */
 data class SelectionEditeurNatif(val debut: Int, val fin: Int)
 
@@ -88,6 +91,19 @@ class SessionEditeurNatif {
     private var champ: EditText? = null
     private var revision: Long = 0
 
+    /**
+     * La note entière, tant que le champ n'en porte que le début
+     * ([ChargementParMorceaux]) : l'aperçu, le plan et la sortie ne doivent
+     * jamais lire un texte partiel, ni attendre la fin.
+     */
+    private var enChargement: InstantaneEditeurNatif? = null
+
+    @MainThread
+    internal fun chargerParMorceaux(texte: String, revisionInitiale: Long) {
+        revision = revisionInitiale
+        enChargement = InstantaneEditeurNatif(texte, SelectionEditeurNatif(0, 0), revisionInitiale, 0, 0)
+    }
+
     /** Posée par [EditeurNatif] avec le champ ; `null` sans coloration. */
     internal var coloration: Habillage? = null
 
@@ -100,7 +116,7 @@ class SessionEditeurNatif {
             defilementX = vue.scrollX,
             defilementY = vue.scrollY,
         )
-    }
+    } ?: enChargement
 
     /** La révision du texte affiché, à comparer à celle d'un calcul fait dessus. */
     @MainThread
@@ -409,6 +425,7 @@ class SessionEditeurNatif {
             "Une session native est déjà attachée." // i18n-ok : invariant interne, jamais affiché.
         }
         champ = vue
+        enChargement = null
         revision = revisionInitiale
     }
 
@@ -676,12 +693,14 @@ fun EditeurNatif(
                                 selectionInitiale.debut == 0 && selectionInitiale.fin == 0 &&
                                 defilementInitialY == 0 && !demanderFocus
                             if (parMorceaux) {
+                                session.chargerParMorceaux(texteInitial, revisionInitiale)
                                 ChargementParMorceaux(
                                     vue = this,
                                     texte = texteInitial,
                                     sansSuivi = { ajout ->
                                         (this as? ChampEditeur)?.sansSuiviCurseur(ajout) ?: ajout()
                                     },
+                                    enGeste = { (this as? ChampEditeur)?.enGeste == true },
                                     surAjout = {
                                         session.coloration?.suiteAjoutee()
                                         defilement = etatDefilementNatif()
@@ -690,8 +709,9 @@ fun EditeurNatif(
                                         attacher()
                                         onInitialise(this, debutInitialisation)
                                         pretCourant.value()
-                                        (this as? ChampEditeur)?.reprendreToucher()
-                                            ?.let { session.demanderFocusEtClavier() }
+                                        if ((this as? ChampEditeur)?.reprendreToucher() == true) {
+                                            session.demanderFocusEtClavier()
+                                        }
                                     },
                                 ).commencer()
                             } else {
@@ -1075,18 +1095,40 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
     /** Où l'on a touché le texte pendant que la note se charge encore, ou -1. */
     private var toucherEnAttente = -1
 
-    /** Pose le curseur où l'on a touché pendant le chargement ; `null` si on ne l'a pas fait. */
-    fun reprendreToucher(): Int? {
-        val position = toucherEnAttente.takeIf { it in 0..length() } ?: return null
+    /** Case touchée pendant ce même chargement, ou -1. */
+    private var caseEnAttente = -1
+
+    /**
+     * Rejoue ce qu'on a touché pendant le chargement : coche la case, ou pose
+     * le curseur. Vrai si l'on attend le clavier.
+     */
+    fun reprendreToucher(): Boolean {
+        val case = caseEnAttente
+        val position = toucherEnAttente
+        caseEnAttente = -1
         toucherEnAttente = -1
+        if (case >= 0) surCase?.invoke(case)
+        if (position !in 0..length()) return false
         setSelection(position)
-        return position
+        // Passé à l'aperçu entre-temps : pas de clavier par-dessus.
+        return visibility == View.VISIBLE
+    }
+
+    private var dernierGeste = Long.MIN_VALUE / 2
+
+    /** Vrai tant que le doigt est posé ou que le texte défile, et juste après. */
+    val enGeste: Boolean get() = SystemClock.uptimeMillis() - dernierGeste < REPOS_APRES_GESTE_MS
+
+    override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        dernierGeste = SystemClock.uptimeMillis()
     }
 
     private val deciderSelection = Runnable { libererPoser(defilement = false) }
 
     @SuppressLint("ClickableViewAccessibility") // Le clic reste celui de TextView.
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        dernierGeste = SystemClock.uptimeMillis()
         if (poserRetenu != null) return retenir(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             // Retenu comme pour un double toucher : le doigt peut encore
@@ -1148,7 +1190,13 @@ internal open class ChampEditeur(context: Context) : EditText(context) {
                     val case = caseRetenue
                     oublierPoser()
                     playSoundEffect(SoundEffectConstants.CLICK)
-                    surCase?.invoke(case)
+                    // Pendant le chargement, la bascule attend la note entière.
+                    if (isFocusable) {
+                        surCase?.invoke(case)
+                    } else {
+                        // Touchée deux fois, elle revient à son état.
+                        caseEnAttente = if (caseEnAttente == case) -1 else case
+                    }
                     return true
                 }
                 libererPoser(defilement = false)
