@@ -454,7 +454,7 @@
 
     <string name="reglages_edition_titre">Editing</string>
     <string name="reglages_edition_visuelle_titre">Visual editing (experimental)</string>
-    <string name="reglages_edition_visuelle_explication">Shows headings, bold, lists, checkboxes, links, quotes and code formatted as you write. Markdown markers reappear under the cursor. Applies to the next note you open.</string>
+    <string name="reglages_edition_visuelle_explication">Shows headings, bold, lists, checkboxes, links, quotes, tables and code formatted as you write. Markdown markers reappear under the cursor. Applies to the next note you open.</string>
     <string name="reglages_garder_ecran_lecture_titre">Keep the screen on while reading</string>
     <string name="reglages_garder_ecran_lecture_explication">Prevents the screen from turning off while viewing a note in preview.</string>
     <string name="reglages_garder_ecran_edition_titre">Keep the screen on while editing</string>

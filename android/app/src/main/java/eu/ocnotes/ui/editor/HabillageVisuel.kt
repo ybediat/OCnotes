@@ -83,6 +83,12 @@ internal class HabillageVisuel(
     /** Lignes où des balises sont peut-être visibles, à revoir quand le curseur part. */
     private var decouvertes: List<IntRange> = emptyList()
 
+    /** Lignes des tableaux laissés en source par le curseur. */
+    private var tableauxOuverts: List<IntRange> = emptyList()
+
+    /** Largeur de mise en page pour laquelle les tableaux sont dessinés. */
+    private var largeur = 0
+
     /** Le texte a changé depuis le dernier passage du curseur. */
     private var modifie = false
 
@@ -130,11 +136,17 @@ internal class HabillageVisuel(
             return
         }
         if (texte.length != longueurConnue) return demanderSuite()
+        if (layout.width != largeur) {
+            largeur = layout.width
+            carte.colonnesMax = theme.colonnesMax(largeur)
+            // Les tableaux sont dessinés pour une largeur : on repart de zéro.
+            calculee = false
+        }
 
         val (vuDebut, vuFin) = ecran(layout, texte)
         // Premier passage ou saut lointain : on repart de ce qui se voit.
         if (!calculee || vuFin < debut || vuDebut > fin + 1) {
-            lireCurseur()
+            lireCurseur(texte)
             ancrer(layout) {
                 deshabiller(texte, 0, texte.length)
                 debut = debutLigne(texte, vuDebut)
@@ -142,6 +154,7 @@ internal class HabillageVisuel(
                 calculee = true
                 habiller(texte, debut, fin)
                 decouvertes = plagesDuCurseur(texte)
+                tableauxOuverts = tableauxDuCurseur(texte)
             }
         }
         if (avancer(layout, texte)) demanderSuite()
@@ -159,13 +172,15 @@ internal class HabillageVisuel(
         repli?.let { return it.recevoir(balises, visuelle) }
         this.balises = balises
         carte = visuelle.copie()
+        carte.colonnesMax = theme.colonnesMax(largeur)
         val texte = texte() ?: return
         if (!calculee) return suivre(force = true)
         val layout = vue.layout ?: return
         recalerFenetre(texte)
-        lireCurseur()
+        lireCurseur(texte)
         ancrer(layout, surCurseur = true) { habiller(texte, debut, fin) }
         decouvertes = plagesDuCurseur(texte)
+        tableauxOuverts = tableauxDuCurseur(texte)
         suivre()
     }
 
@@ -185,6 +200,7 @@ internal class HabillageVisuel(
         if (apres > LIMITE_HABILLAGE_LOCAL) {
             calculee = false
             decouvertes = emptyList()
+            tableauxOuverts = emptyList()
             vue.post { suivre(force = true) }
             return
         }
@@ -194,15 +210,17 @@ internal class HabillageVisuel(
             fin = it.second.coerceIn(debut, editable.length)
         }
         val delta = apres - avant
-        decouvertes = decouvertes.map { plage ->
+        fun suivre(plage: IntRange): IntRange {
             fun borne(p: Int, dansLeTrou: Int) = when {
                 p >= depart + avant && p > depart -> p + delta
                 p <= depart -> p
                 else -> dansLeTrou
             }
             val d = borne(plage.first, depart).coerceIn(0, editable.length)
-            d..borne(plage.last, depart + apres).coerceIn(d, editable.length)
+            return d..borne(plage.last, depart + apres).coerceIn(d, editable.length)
         }
+        decouvertes = decouvertes.map(::suivre)
+        tableauxOuverts = tableauxOuverts.map(::suivre)
         curseurDeplace()
     }
 
@@ -316,30 +334,50 @@ internal class HabillageVisuel(
         if (!calculee || repli != null) return
         // Pendant une sélection, rien ne bouge : cacher ou montrer des balises
         // ferait glisser le texte sous le doigt qui tire la poignée.
-        if (vue.selectionStart != vue.selectionEnd && !modifie) return
+        // Sauf dans un tableau dessiné : la sélection ne s'y verrait pas.
+        if (vue.selectionStart != vue.selectionEnd && !modifie &&
+            !dansUneRangee(texte, vue.selectionStart) && !dansUneRangee(texte, vue.selectionEnd)
+        ) {
+            return
+        }
         val avantA = curseurA
         val avantB = curseurB
-        lireCurseur()
+        val ouverts = lireCurseur(texte)
         if (!modifie && avantA == curseurA && avantB == curseurB) return
         modifie = false
         recalerFenetre(texte)
         val nouvelles = plagesDuCurseur(texte)
+        val nouveaux = tableauxDuCurseur(texte)
+        // Un tableau ouvert qui le reste ne change que sur la ligne du curseur.
+        val bascules = (ouverts - nouveaux.toSet()) + (nouveaux - ouverts.toSet())
         ancrer(layout, surCurseur = true) {
-            for (plage in decouvertes + nouvelles) {
+            for (plage in decouvertes + nouvelles + bascules) {
                 val a = maxOf(debutLigne(texte, plage.first), debut)
                 val b = minOf(finLigne(texte, plage.last), fin)
                 if (a <= b) habiller(texte, a, b)
             }
         }
         decouvertes = nouvelles
+        tableauxOuverts = nouveaux
         suivre()
     }
 
-    private fun lireCurseur() {
+    /** Rend les tableaux ouverts jusque-là, en lignes entières. */
+    private fun lireCurseur(texte: CharSequence): List<IntRange> {
         val visible = vue.isFocused
         curseurA = if (visible) vue.selectionStart else -1
         curseurB = if (visible) vue.selectionEnd else -1
+        val ouverts = tableauxOuverts.map { debutLigne(texte, it.first)..finLigne(texte, it.last) }
+        carte.garderOuvert(texte, curseurB, ouverts)
+        return ouverts
     }
+
+    private fun tableauxDuCurseur(texte: CharSequence): List<IntRange> =
+        listOf(curseurA, curseurB).mapNotNull { carte.tableauDuCurseur(texte, it) }.distinct()
+
+    private fun dansUneRangee(texte: TexteVisuel, position: Int): Boolean =
+        texte.getSpans(position, position, StyleRangee::class.java)
+            .any { position > texte.getSpanStart(it) && position < texte.getSpanEnd(it) }
 
     private fun plagesDuCurseur(texte: CharSequence): List<IntRange> =
         listOf(curseurA, curseurB).distinct().filter { it >= 0 }.flatMap { carte.plagesDuCurseur(texte, it) }
@@ -415,12 +453,15 @@ internal class HabillageVisuel(
         }
         var change = false
         for (voulu in voulus) {
-            // Entité inconnue d'Android : son code reste affiché.
-            val inconnue = voulu.genre == GenreHabit.ENTITE &&
-                caractereDe(texte.substring(voulu.debut, voulu.fin)) == null
-            val habit = if (inconnue) Habit(GenreHabit.BALISE, 0, voulu.debut, voulu.fin) else voulu
+            val habit = voulu.lisible(texte)
             if (enPlace.remove(habit) != null) continue
-            texte.setSpan(styleDe(habit, texte, theme), habit.debut, habit.fin, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val style = if (habit.genre == GenreHabit.RANGEE) {
+                val rangee = carte.rangee(texte, x, y) ?: continue
+                StyleRangee(habit.info, rangee, theme, largeur, vue.lineSpacingMultiplier)
+            } else {
+                styleDe(habit, texte, theme)
+            }
+            texte.setSpan(style, habit.debut, habit.fin, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             change = change || habit.genre.metrique
         }
         for ((habit, style) in enPlace) {

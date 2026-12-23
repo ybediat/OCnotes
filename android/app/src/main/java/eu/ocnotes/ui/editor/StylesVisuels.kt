@@ -64,6 +64,16 @@ internal fun styleDe(habit: Habit, texte: CharSequence, theme: ThemeVisuel): Sty
         GenreHabit.TACHE_FAITE -> StyleTacheFaite(theme.discret)
         GenreHabit.FOND_CODE -> StyleFondCode(theme.fondCode)
         GenreHabit.FILET -> StyleFilet(theme)
+        // Demande plus que l'habit : voir `HabillageVisuel.habillerLigne`.
+        GenreHabit.RANGEE -> error("StyleRangee") // i18n-ok
+    }
+
+/** Une entité inconnue d'Android garde son code affiché ; le reste ne change pas. */
+internal fun Habit.lisible(texte: CharSequence): Habit =
+    if (genre == GenreHabit.ENTITE && caractereDe(texte.substring(debut, fin)) == null) {
+        Habit(GenreHabit.BALISE, 0, debut, fin)
+    } else {
+        this
     }
 
 /** Entités déjà traduites : la même ligne est relue à chaque frappe. */
@@ -164,7 +174,7 @@ private class StyleItalique : MetricAffectingSpan(), StyleVisuel {
 }
 
 /** Ajoute gras ou italique à la police en place ; simulé si elle n'en a pas, comme `StyleSpan`. */
-private fun ajouterStyle(paint: Paint, gras: Boolean = false, italique: Boolean = false) {
+internal fun ajouterStyle(paint: Paint, gras: Boolean = false, italique: Boolean = false) {
     val actuelle = paint.typeface ?: Typeface.DEFAULT
     val enGras = gras || actuelle.isBold
     val enItalique = italique || actuelle.isItalic
@@ -231,7 +241,7 @@ private const val PAS_BARRE = 13f
 private const val COTE_CASE = 16f
 
 /** Peint avec [couleur] et [style], puis rend au pinceau son état. */
-private inline fun Paint.emprunter(couleur: Int, style: Paint.Style, dessin: () -> Unit) {
+internal inline fun Paint.emprunter(couleur: Int, style: Paint.Style, dessin: () -> Unit) {
     val avantCouleur = color
     val avantStyle = this.style
     val avantTrait = strokeWidth
@@ -244,15 +254,19 @@ private inline fun Paint.emprunter(couleur: Int, style: Paint.Style, dessin: () 
 }
 
 /** Retrait des listes et des citations, avec la barre de chaque citation. */
-private class StyleMarge(override val info: Int, private val theme: ThemeVisuel) : LeadingMarginSpan, StyleVisuel {
+internal class StyleMarge(override val info: Int, private val theme: ThemeVisuel) : LeadingMarginSpan, StyleVisuel {
     override val genre get() = GenreHabit.MARGE
     private val marge = Marge.de(info)
 
-    override fun getLeadingMargin(first: Boolean): Int {
-        val base = marge.barres * PAS_BARRE + marge.niveau * RETRAIT_LISTE
-        // La puce occupe cette largeur sur sa ligne ; la suite s'aligne dessus.
-        val marqueur = if (marge.liste == 2 || (marge.liste == 1 && !first)) LARGEUR_MARQUEUR else 0f
-        return theme.px(base + marqueur).toInt()
+    override fun getLeadingMargin(first: Boolean): Int = retrait(marge, theme, first)
+
+    companion object {
+        fun retrait(marge: Marge, theme: ThemeVisuel, premiere: Boolean): Int {
+            val base = marge.barres * PAS_BARRE + marge.niveau * RETRAIT_LISTE
+            // La puce occupe cette largeur sur sa ligne ; la suite s'aligne dessus.
+            val marqueur = if (marge.liste == 2 || (marge.liste == 1 && !premiere)) LARGEUR_MARQUEUR else 0f
+            return theme.px(base + marqueur).toInt()
+        }
     }
 
     override fun drawLeadingMargin(
